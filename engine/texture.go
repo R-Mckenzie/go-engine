@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"bytes"
 	"image"
 	"os"
 
@@ -17,13 +18,19 @@ type Image struct {
 }
 
 func NewImage(filepath string) (Image, error) {
-	file, err := os.Open(filepath)
+	data, err := os.ReadFile(filepath)
 	if err != nil {
 		return Image{}, err
 	}
-	defer file.Close()
+	img, err := decodeImage(data)
+	if err == nil {
+		gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &img.id) })
+	}
+	return img, err
+}
 
-	img, _, err := image.Decode(file)
+func decodeImage(data []byte) (Image, error) {
+	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return Image{}, err
 	}
@@ -49,6 +56,7 @@ func NewImage(filepath string) (Image, error) {
 
 	var tex uint32
 	gl.GenTextures(1, &tex)
+
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
@@ -65,6 +73,7 @@ func NewImage(filepath string) (Image, error) {
 func NewBlankImage(width, height float32) Image {
 	var tex uint32
 	gl.GenTextures(1, &tex)
+	gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &tex) })
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)

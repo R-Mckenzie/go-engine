@@ -3,77 +3,66 @@ package engine
 import (
 	"log"
 	"time"
-
-	"github.com/go-gl/gl/v4.1-core/gl"
 )
 
 type Sprite struct {
 	Transform
-	Width   float32
-	Height  float32
-	vao     uint32
-	vbo     uint32
-	texture Texture
-	normal  *Texture
+	Width  float32
+	Height float32
+	// SortOffset moves the Y-sort anchor down from the sprite center in world pixels.
+	SortOffset float32
+	texture    Texture
+	normal     *Texture
+	emission   Image
+	strength   float32
 }
 
-// normal can be nil
+// NewSprite centers a textured rectangle at (x, y) with depth z. Width and
+// height are in world pixels. Pass nil for a flat surface.
 func NewSprite(width, height, x, y, z float32, texture Texture, normal *Texture) Sprite {
-	vao, vbo, _ := newQuadVAO(width, height, texture.texCoords)
-
 	return Sprite{
 		Width:     width,
 		Height:    height,
 		Transform: NewTransform(x, y, z),
 		texture:   texture,
 		normal:    normal,
-		vao:       vao,
-		vbo:       vbo,
 	}
 }
 
 func (s *Sprite) SetTexture(texture Texture) {
 	s.texture = texture
-	v, _ := quad(float32(s.Width), float32(s.Height), texture.texCoords)
-
-	gl.BindBuffer(gl.ARRAY_BUFFER, s.vbo)
-	gl.BufferData(gl.ARRAY_BUFFER, 4*len(v), gl.Ptr(v), gl.STATIC_DRAW)
-	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
 }
 
 func (s *Sprite) SetNormal(texture *Texture) {
-	if texture != nil {
-		s.texture = *texture
-		v, _ := quad(float32(s.Width), float32(s.Height), texture.texCoords)
+	s.normal = texture
+}
 
-		gl.BindBuffer(gl.ARRAY_BUFFER, s.vbo)
-		gl.BufferData(gl.ARRAY_BUFFER, 4*len(v), gl.Ptr(v), gl.STATIC_DRAW)
-		gl.BindBuffer(gl.ARRAY_BUFFER, 0)
+// SetEmission samples a glow map using the diffuse atlas coordinates.
+// Pass nil or zero strength to disable emission.
+func (s *Sprite) SetEmission(texture *Texture, strength float32) {
+	s.emission, s.strength = Image{}, 0
+	if texture != nil && strength > 0 {
+		s.emission, s.strength = texture.image, strength
 	}
 }
 
-func (s Sprite) renderItem() []renderItem {
-	var normals Image
-	var useNormals bool
-
-	if s.normal != nil {
-		normals = s.normal.image
-		useNormals = true
-	} else {
-		useNormals = false
-		normals = Image{} // does not get used if useNormals = false
+func (s Sprite) appendItems(items []renderItem, bounds viewport) []renderItem {
+	model := GetMatrix(s.Transform)
+	if !bounds.seesSprite(model, s.Width, s.Height) {
+		return items
 	}
-
 	ri := renderItem{
-		vao:        s.vao,
-		indices:    6,
-		transform:  s.Transform,
-		image:      s.texture.image,
-		normals:    normals,
-		useNormals: useNormals,
+		model:    model,
+		emission: s.emission, strength: s.strength,
+		sprite: true, width: s.Width, height: s.Height, uv: s.texture.texCoords,
+		transform: s.Transform, image: s.texture.image,
+		sortY: s.Pos[1]*s.Scale[1] + s.SortOffset,
 	}
-
-	return []renderItem{ri}
+	if s.normal != nil {
+		ri.normals = s.normal.image
+		ri.useNormals = true
+	}
+	return append(items, ri)
 }
 
 type Animator struct {
@@ -98,7 +87,8 @@ func (a *Animator) Add(animation *Animation, name string) {
 func (a *Animator) Trigger(name string) {
 	anim, ok := a.animations[name]
 	if !ok {
-		log.Println("animation does not exits: ", name)
+		log.Println("animation does not exist: ", name)
+		return
 	}
 	// If we're already playing this animation, return
 	if a.Current == anim {
@@ -112,10 +102,13 @@ func (a *Animator) Frame() Texture {
 	return a.Current.Frame()
 }
 
+// Animation tracks playback of a sprite sheet. Use separate instances for
+// independently timed sprites, even when they share the same image.
 type Animation struct {
+	once      bool
 	frameTime time.Duration
 	IsPlaying bool
-	frameTick *time.Ticker
+	elapsed   time.Duration
 	// Spritesheet info
 	textures  []Texture
 	frames    int
@@ -123,6 +116,10 @@ type Animation struct {
 	Changed   bool
 }
 
+// NewAnimation slices a sheet in row-major order. sheetWidth and sheetHeight
+// count cells, while spriteWidth and spriteHeight measure one cell in pixels.
+// Use positive dimensions and fps. flipX mirrors each frame horizontally.
+// Call [Animation.Play] or [Animation.PlayOnce] to start playback.
 func NewAnimation(sheet Image, fps, sheetWidth, sheetHeight, spriteWidth, spriteHeight int, flipX bool) *Animation {
 	frames := sheetWidth * sheetHeight
 	textures := make([]Texture, frames)
@@ -135,41 +132,61 @@ func NewAnimation(sheet Image, fps, sheetWidth, sheetHeight, spriteWidth, sprite
 	animation := &Animation{
 		IsPlaying: false,
 		frameTime: time.Second / time.Duration(fps),
-		frameTick: time.NewTicker(time.Second),
+
 		textures:  textures,
 		frames:    sheetWidth * sheetHeight,
 		currIndex: 0,
 	}
 
-	go func() {
-		for range animation.frameTick.C {
-			if !animation.IsPlaying {
-				continue
-			}
-
-			animation.currIndex++
-			if animation.currIndex > animation.frames-1 {
-				animation.currIndex = 0
-			}
-			animation.Changed = true
-			animation.frameTick.Reset(animation.frameTime)
-		}
-	}()
-
 	return animation
 }
 
+func (a *Animator) Update(dt time.Duration) {
+	if a.Current != nil {
+		a.Current.Update(dt)
+	}
+}
+
+// Update advances playback by dt, retaining fractional frame time.
+func (a *Animation) Update(dt time.Duration) {
+	if !a.IsPlaying {
+		return
+	}
+	a.elapsed += dt
+	if a.elapsed >= a.frameTime {
+		next := a.currIndex + int(a.elapsed/a.frameTime)
+		if a.once && next >= a.frames {
+			a.currIndex = a.frames - 1
+			a.Stop()
+		} else {
+			a.currIndex = next % a.frames
+		}
+		a.elapsed %= a.frameTime
+		a.Changed = true
+	}
+}
+
+// PlayOnce restarts playback and holds the last frame after completion.
+func (a *Animation) PlayOnce() { a.Play(); a.once = true }
+
+// FrameIndex returns the zero-based current frame.
+func (a *Animation) FrameIndex() int { return a.currIndex }
+
+// Play restarts a looping clip at frame zero.
 func (a *Animation) Play() {
+	a.once = false
 	a.currIndex = 0
-	a.frameTick.Reset(a.frameTime)
+	a.elapsed = 0
 	a.IsPlaying = true
 	a.Changed = true
 }
 
+// Stop freezes playback on the current frame.
 func (a *Animation) Stop() {
 	a.IsPlaying = false
 }
 
+// Frame returns the current texture and clears Changed.
 func (a *Animation) Frame() Texture {
 	a.Changed = false
 	return a.textures[a.currIndex]

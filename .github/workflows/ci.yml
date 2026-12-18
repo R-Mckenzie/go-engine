@@ -1,0 +1,72 @@
+name: Test and package
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    env:
+      CGO_ENABLED: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install Linux graphics and audio dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y pkg-config libgl1-mesa-dev libgl1-mesa-dri libasound2-dev \
+            libx11-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxxf86vm-dev xvfb xauth
+      - run: go mod verify
+      - run: go vet ./...
+      - run: go test ./...
+      - name: Race detector
+        if: runner.os == 'Linux'
+        run: go test -race ./...
+      - name: Render examples and generate API reference
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: |
+          set -eo pipefail
+          for scene in lighting maps animation; do
+            xvfb-run -a timeout 120s go run ./examples -profile "$scene" 2>&1 | tee "$RUNNER_TEMP/$scene.log"
+            grep -F '120 frames |' "$RUNNER_TEMP/$scene.log"
+          done
+          go doc -all ./engine > engine-api.txt
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Linux'
+        with:
+          name: engine-api
+          path: engine-api.txt
+          if-no-files-found: error
+      - name: Package and render with Mesa
+        if: runner.os == 'Linux'
+        env:
+          LIBGL_ALWAYS_SOFTWARE: '1'
+        run: xvfb-run -a python3 scripts/package.py --render
+      - name: Package and check embedded assets
+        if: runner.os != 'Linux'
+        run: python scripts/package.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: go-engine-${{ runner.os }}-${{ runner.arch }}
+          path: dist/
+          if-no-files-found: error

@@ -17,10 +17,10 @@ import (
 )
 
 type Font struct {
+	managed       bool
 	ttf           truetype.Font
 	glyphs        map[int][]glyph
 	atlas         map[int]Image
-	renderDatas   map[int]map[string]stringRenderItemSize
 	renderedSizes []int
 }
 
@@ -36,6 +36,14 @@ func LoadFont(path string) (*Font, error) {
 		return nil, err
 	}
 
+	font, err := decodeFont(data)
+	if err == nil {
+		font.managed = false
+	}
+	return font, err
+}
+
+func decodeFont(data []byte) (*Font, error) {
 	ttf, err := freetype.ParseFont(data)
 	if err != nil {
 		log.Println("Error loading font: ", err)
@@ -43,10 +51,9 @@ func LoadFont(path string) (*Font, error) {
 	}
 
 	return &Font{
-		ttf:           *ttf,
+		managed: true, ttf: *ttf,
 		glyphs:        make(map[int][]glyph),
 		atlas:         make(map[int]Image),
-		renderDatas:   make(map[int]map[string]stringRenderItemSize),
 		renderedSizes: []int{},
 	}, nil
 }
@@ -108,6 +115,9 @@ func (f *Font) genNewFontSize(size int) {
 
 	var tex uint32
 	gl.GenTextures(1, &tex)
+	if !f.managed {
+		gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &tex) })
+	}
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
@@ -125,7 +135,6 @@ func (f *Font) genNewFontSize(size int) {
 
 	f.glyphs[size] = glyphs
 	f.atlas[size] = atlas
-	f.renderDatas[size] = make(map[string]stringRenderItemSize)
 	f.renderedSizes = append(f.renderedSizes, size)
 }
 
@@ -154,7 +163,7 @@ func (f *Font) isPrintable(char rune) bool {
 	if len(f.renderedSizes) == 0 {
 		return false
 	}
-	if int(char)-32 < len(f.glyphs[f.renderedSizes[0]]) {
+	if char >= 32 && int(char)-32 < len(f.glyphs[f.renderedSizes[0]]) {
 		return true
 	}
 	return false
@@ -166,14 +175,6 @@ func (f *Font) renderItem(x, y float32, size int, str string) stringRenderItemSi
 	_, ok := f.atlas[size]
 	if !ok {
 		f.genNewFontSize(size)
-		println("Gen size: ", size)
-	}
-
-	// Use existing renderItem
-	rd, ok := f.renderDatas[size][str]
-	if ok {
-		rd.ri.transform = NewTransform(x, y, 9)
-		return rd
 	}
 
 	// Create new renderItem
@@ -185,6 +186,9 @@ func (f *Font) renderItem(x, y float32, size int, str string) stringRenderItemSi
 	maxHeight := 0.0
 
 	for _, v := range str {
+		if !f.isPrintable(v) {
+			continue
+		}
 		g := f.glyphs[size][v-32]
 		maxHeight = math.Max(maxHeight, float64(g.height))
 		vertices = append(vertices,
@@ -202,35 +206,14 @@ func (f *Font) renderItem(x, y float32, size int, str string) stringRenderItemSi
 		offset += 4
 	}
 
-	var vbo, vao, ebo uint32
-	gl.GenVertexArrays(1, &vao)
-	gl.GenBuffers(1, &vbo)
-	gl.GenBuffers(1, &ebo)
-
-	gl.BindVertexArray(vao)
-	gl.BindBuffer(gl.ARRAY_BUFFER, vbo)
-	gl.BufferData(gl.ARRAY_BUFFER, len(vertices)*4, gl.Ptr(vertices), gl.STATIC_DRAW)
-
-	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, ebo)
-	gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, len(indices)*4, gl.Ptr(indices), gl.STATIC_DRAW)
-
-	gl.VertexAttribPointer(0, 3, gl.FLOAT, false, 5*4, nil)
-	gl.EnableVertexAttribArray(0)
-	gl.VertexAttribPointerWithOffset(1, 2, gl.FLOAT, false, 5*4, 3*4)
-	gl.EnableVertexAttribArray(1)
-
-	gl.BindBuffer(gl.ARRAY_BUFFER, 0)
-	gl.BindVertexArray(0)
-
 	renderItem := renderItem{
-		vao:       vao,
-		indices:   int32(len(indices)),
+		vertices:  vertices,
+		elements:  indices,
 		image:     f.atlas[size],
 		transform: NewTransform(x, y, 9),
 	}
 
 	stringPrintData := stringRenderItemSize{ri: renderItem, size: mgl32.Vec2{currentX, float32(maxHeight)}}
-	f.renderDatas[size][str] = stringPrintData
 	return stringPrintData
 }
 

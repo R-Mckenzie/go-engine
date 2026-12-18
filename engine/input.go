@@ -1,141 +1,146 @@
 package engine
 
 import (
-	"fmt"
-	"runtime"
-	"time"
-
-	"github.com/go-gl/glfw/v3.2/glfw"
+	"github.com/go-gl/glfw/v3.3/glfw"
 	"github.com/go-gl/mathgl/mgl32"
 )
 
 type input struct {
-	window      *window
-	textInput   []rune
-	keysDown    [KeyLast]bool
-	currentKeys [KeyLast]bool
-	keysOnce    [KeyLast]bool
-	keysUp      [KeyLast]bool
-	mouseDown   [3]bool
-
-	screenScale   float32 // On mac, we need to divide the framebuffer size by 2 to get the accurate screen position for the mouse input
-	pauseStart    time.Time
-	pauseDuration time.Duration
+	presses                    [3]mgl32.Vec2
+	actions                    map[string]*actionBinding
+	window                     *window
+	keysDown, keysOnce, keysUp [KeyLast + 1]bool
+	// Immediate-mode UI consumes clicks and text once per draw, independently of simulation ticks.
+	clicked   bool
+	textInput []rune
+	focused   *string
+	fields    []textField
 }
 
-func initInput() *input {
-	keysDown := [KeyLast]bool{}
-	currentKeys := [KeyLast]bool{}
-	keysOnce := [KeyLast]bool{}
-	keysUp := [KeyLast]bool{}
-	mouseDown := [3]bool{}
+func initInput() *input { return &input{} }
 
-	var screenScale float32
-	if runtime.GOOS == "darwin" {
-		screenScale = 2
-	} else {
-		screenScale = 1
+func (i *input) event(key int, action glfw.Action) {
+	if key < 0 || key > KeyLast {
+		return
 	}
-
-	return &input{
-		keysDown:    keysDown,
-		currentKeys: currentKeys,
-		keysOnce:    keysOnce,
-		keysUp:      keysUp,
-		mouseDown:   mouseDown,
-		screenScale: screenScale,
+	if key < MouseLeft && i.focused != nil {
+		if key == KeyBackspace && (action == glfw.Press || action == glfw.Repeat) {
+			i.textInput = append(i.textInput, '\b')
+		}
+		return
 	}
+	switch action {
+	case glfw.Press:
+		i.keysDown[key], i.keysOnce[key] = true, true
+		if key == MouseLeft {
+			i.clicked = true
+		}
+	case glfw.Release:
+		if i.keysDown[key] {
+			i.keysDown[key], i.keysUp[key] = false, true
+		}
+	}
+	i.updateActions(key)
 }
 
-func (i *input) setCallBacks(w *window) {
-	w.win.SetMouseButtonCallback(func(win *glfw.Window, button glfw.MouseButton, action glfw.Action, mods glfw.ModifierKey) {
-		if int(button) < len(i.mouseDown) {
-			switch action {
-			case glfw.Press:
-				i.keysDown[button] = true
-				i.keysOnce[button] = true
-			case glfw.Release:
-				i.keysDown[button] = false
-				i.keysOnce[button] = false
-				i.keysUp[button] = true
-			}
+// Hit-test the last drawn fields during polling, before the next game update.
+func (i *input) focusAt(pos mgl32.Vec2) {
+	i.focused = nil
+	for _, field := range i.fields {
+		if field.contains(pos) {
+			i.focused = field.buf
 		}
-	})
-
-	w.win.SetKeyCallback(func(win *glfw.Window, key glfw.Key, scancode int, action glfw.Action, mods glfw.ModifierKey) {
-		switch action {
-		case glfw.Press:
-			i.keysDown[key] = true
-		case glfw.Release:
-			i.keysDown[key] = false
-			i.keysUp[key] = true
-		}
-	})
-
-	w.win.SetScrollCallback(func(window *glfw.Window, x, y float64) {
-	})
-
-	w.win.SetCharCallback(func(w *glfw.Window, char rune) {
-		i.textInput = append(i.textInput, char)
-	})
+	}
+	if i.focused != nil {
+		clear(i.keysDown[:MouseLeft])
+		clear(i.keysOnce[:MouseLeft])
+		clear(i.keysUp[:MouseLeft])
+		i.resetActions(true)
+	}
+	i.textInput = i.textInput[:0]
 }
 
 func (i *input) setWindow(w *window) {
-	i.setCallBacks(w)
 	i.window = w
+	w.win.SetMouseButtonCallback(func(_ *glfw.Window, b glfw.MouseButton, a glfw.Action, _ glfw.ModifierKey) {
+		if b >= 0 && b <= glfw.MouseButtonMiddle {
+			if a == glfw.Press {
+				i.presses[b] = i.MousePosition()
+				if b == glfw.MouseButtonLeft {
+					i.focusAt(i.presses[b])
+				}
+			}
+			i.event(MouseLeft+int(b), a)
+		}
+	})
+	w.win.SetKeyCallback(func(_ *glfw.Window, k glfw.Key, _ int, a glfw.Action, _ glfw.ModifierKey) {
+		if k >= 0 && k <= glfw.KeyLast {
+			i.event(int(k), a)
+		}
+	})
+	w.win.SetCharCallback(func(_ *glfw.Window, c rune) {
+		if i.focused != nil {
+			i.textInput = append(i.textInput, c)
+		}
+	})
+	w.win.SetFocusCallback(func(_ *glfw.Window, focused bool) {
+		if !focused {
+			i.loseFocus()
+		}
+	})
 }
 
-func (i *input) KeyDown(key int) bool {
-	if time.Now().Sub(i.pauseStart) < i.pauseDuration {
-		return false
-	}
-	return i.keysDown[key]
+func (i *input) loseFocus() {
+	*i = input{window: i.window, actions: i.actions}
+	i.resetActions(false)
 }
 
-func (i *input) KeyOnce(key int) bool {
-	if time.Now().Sub(i.pauseStart) < i.pauseDuration {
-		return false
-	}
-	return i.keysOnce[key]
-}
+func (i *input) KeyDown(k int) bool { return k >= 0 && k <= KeyLast && i.keysDown[k] }
+func (i *input) KeyOnce(k int) bool { return k >= 0 && k <= KeyLast && i.keysOnce[k] }
+func (i *input) KeyUp(k int) bool   { return k >= 0 && k <= KeyLast && i.keysUp[k] }
 
-func (i *input) KeyUp(key int) bool {
-	if time.Now().Sub(i.pauseStart) < i.pauseDuration {
-		return false
+// MousePressPosition returns the logical position of a button press this tick.
+func (i *input) MousePressPosition(button int) (mgl32.Vec2, bool) {
+	if button < MouseLeft || button > MouseMiddle || !i.KeyOnce(button) {
+		return mgl32.Vec2{}, false
 	}
-	return i.keysUp[key]
+	return i.presses[button-MouseLeft], true
 }
 
 func (i *input) MousePosition() mgl32.Vec2 {
 	x, y := i.window.win.GetCursorPos()
-
-	// TODO: scaling input based on resolution
-	xRatio := ScreenW / (dispW / i.screenScale)
-	yRatio := ScreenH / (dispH / i.screenScale)
-	return mgl32.Vec2{float32(x) * xRatio, float32(y) * yRatio}
+	w, h := i.window.getSize()
+	return mgl32.Vec2{float32(x) * ScreenW / max(1, w), float32(y) * ScreenH / max(1, h)}
 }
 
-func (i *input) pauseInput(duration time.Duration) {
-	fmt.Println("Pausing input")
-	for x := 0; x < KeyLast; x++ {
-		i.keysUp[x] = false
-		i.keysOnce[x] = false
-		i.currentKeys[x] = false
+func (i *input) endTick() {
+	clear(i.keysOnce[:])
+	clear(i.keysUp[:])
+	for _, a := range i.actions {
+		a.keyboard = actionEdges{}
+		a.mouse = actionEdges{}
 	}
-	i.pauseStart = time.Now()
-	i.pauseDuration = duration
+}
+func (i *input) beginFrame() {
+	clear(i.fields)
+	i.fields = i.fields[:0]
 }
 
-func (i *input) update() {
-	for x := 0; x < KeyLast; x++ {
-		i.keysUp[x] = false
-		i.keysOnce[x] = false
-		if i.keysDown[x] && !i.currentKeys[x] {
-			i.keysOnce[x] = true
+func (i *input) endFrame() {
+	if i.focused != nil {
+		found := false
+		for _, field := range i.fields {
+			if field.buf == i.focused {
+				found = true
+				break
+			}
 		}
-		i.currentKeys[x] = i.keysDown[x]
+		if !found {
+			i.focused = nil
+		}
 	}
-	i.textInput = []rune{}
+	i.textInput = i.textInput[:0]
+	i.clicked = false
 }
 
 // List of all keyboard buttons.
@@ -261,11 +266,11 @@ const (
 	KeyRightAlt     = int(glfw.KeyRightAlt)
 	KeyRightSuper   = int(glfw.KeyRightSuper)
 	KeyMenu         = int(glfw.KeyMenu)
-	KeyLast         = int(glfw.KeyLast)
+	KeyLast         = PadA + int(glfw.ButtonLast)
 
-	MouseLeft   = int(glfw.MouseButtonLeft)
-	MouseRight  = int(glfw.MouseButtonRight)
-	MouseMiddle = int(glfw.MouseButtonMiddle)
+	MouseLeft   = int(glfw.KeyLast) + 1
+	MouseRight  = MouseLeft + 1
+	MouseMiddle = MouseLeft + 2
 )
 
 var mouseNames = map[int]string{

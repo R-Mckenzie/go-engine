@@ -4,6 +4,7 @@
 
 //attributes from vertex shader
 in vec2 texCoord;
+in vec2 worldPos;
 
 out vec4 frag_colour;
 
@@ -11,10 +12,12 @@ uniform sampler2D u_texture;   //diffuse map
 uniform sampler2D u_normals;   //normal map
 
 uniform bool useNormals;
+uniform sampler2D u_emission;
+uniform float emissionStrength;
 
 //values used for shading algorithm...
 uniform vec4 ambientLight;    //ambient RGBA -- alpha is intensity 
-uniform vec3 lightPos[MAX_LIGHTS];        //light position, normalized
+uniform vec3 lightPos[MAX_LIGHTS];        //world XY and height in pixels
 uniform vec4 lightColour[MAX_LIGHTS];      //light RGBA -- alpha is intensity
 uniform vec3 falloff[MAX_LIGHTS];         //attenuation coefficients
 
@@ -38,8 +41,8 @@ void main() {
 
 	for (int i = 0; i < MAX_LIGHTS; i++) {
 		if (lightColour[i].a != 0) {
-			//The delta position of light
-			vec3 lightDir = vec3(lightPos[i].xy - gl_FragCoord.xy, lightPos[i].z);
+			// World Y points down, while normal maps use positive Y up.
+			vec3 lightDir = vec3((lightPos[i].xy - worldPos) * vec2(1.0, -1.0), lightPos[i].z);
 
 			//Determine distance (used for attenuation) BEFORE we normalize our lightDir
 			float D = length(lightDir);
@@ -64,6 +67,10 @@ void main() {
 	//the calculation which brings it all together
 	vec3 intensity = min(vec3(1.0), ambient + diffuse); // don't remember if min is critical, but I think it might be to avoid shifting the hue when multiple lights add up to something very bright.
 	vec3 finalColor = diffuseColour.rgb * intensity;
-	frag_colour = vec4(finalColor, diffuseColour.a);
+	if (emissionStrength > 0.0) {
+        vec4 glow = texture(u_emission, texCoord);
+        finalColor += glow.rgb * glow.a * emissionStrength;
+    }
+    frag_colour = vec4(finalColor, diffuseColour.a);
 }
 

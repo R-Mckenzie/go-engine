@@ -1,8 +1,9 @@
 package engine
 
 import (
-	"fmt"
+	"io/fs"
 	"log"
+	"os"
 	"runtime"
 	"time"
 
@@ -14,15 +15,24 @@ const (
 	targetDelta = time.Second / updatesPS
 )
 
+// Scene separates fixed simulation steps from rendering. Optional Enter and Exit
+// methods run at scene boundaries. See [Game.SetScene].
 type Scene interface {
-	Update()
+	Update(dt time.Duration)
+	Draw()
 }
 
+// Game owns the window, active scene and shared and scene-local asset caches.
 type Game struct {
-	window *window
-	scene  Scene
+	Assets, SceneAssets *Assets
+	window              *window
+	scene               Scene
+	pending             Scene
 
-	quit bool
+	watchShaders    bool
+	nextShaderCheck time.Time
+	frameTime       time.Duration
+	quit            bool
 }
 
 // Engine Systems
@@ -33,8 +43,14 @@ var UI *ui
 var ScreenW, ScreenH float32
 var dispW, dispH float32
 
-// setup the game
+// CreateGame opens a window with the given logical pixel size and reads assets
+// from the working directory. Call it on the main thread.
 func CreateGame(width, height float32) *Game {
+	return CreateGameFS(width, height, os.DirFS("."))
+}
+
+// CreateGameFS uses files for UI assets and both game and scene caches.
+func CreateGameFS(width, height float32, files fs.FS) *Game {
 	runtime.LockOSThread()
 
 	// Create GLFW window and input
@@ -50,93 +66,140 @@ func CreateGame(width, height float32) *Game {
 	gl.Viewport(0, 0, int32(width), int32(height))
 	gl.Enable(gl.DEPTH_TEST)
 	gl.Enable(gl.BLEND)
-	gl.Enable(gl.DEBUG_OUTPUT)
 	gl.DepthFunc(gl.LESS)
 	gl.ClearColor(0.5, 0.5, 1, 1)
 
 	Renderer = Renderer2DInit(width, height)
-	uifont, _ := LoadFont("res/ProggyClean.ttf")
+	assets := NewAssets(files)
+	uifont, err := assets.Font("res/ProggyClean.ttf")
+	if err != nil {
+		panic(err)
+	}
 
+	skin, err := assets.Texture("res/ui9slice.png")
+	if err != nil {
+		panic(err)
+	}
 	UI = &ui{
 		font:  uifont,
 		input: Input,
-		skin:  NewTexture("res/ui9slice.png"),
+		skin:  skin,
 	}
 
 	dispW, dispH = win.getFramebuffer()
 	ScreenW, ScreenH = width, height
 
 	return &Game{
-		window: win,
-		quit:   false,
+		Assets:      assets,
+		SceneAssets: NewAssets(files),
+		window:      win,
 	}
 }
 
-func (g *Game) Run() {
-	// Track FPS
-	tick := time.NewTicker(time.Second * 1)
-	defer tick.Stop()
-	fps, ups := 0, 0 // increments on every render call
+// Bound catch-up work after a stall, such as dragging the window.
+func steps(acc *time.Duration, elapsed time.Duration) int {
+	*acc += min(elapsed, time.Second/4)
+	n := int(*acc / targetDelta)
+	*acc %= targetDelta
+	return n
+}
 
-	// sTicker pings every second, when it does print current fps and reset
-	go func() {
-		for range tick.C {
-			fmt.Printf("FPS: %d, UPS: %d\n", fps, ups)
-			fps = 0
-			ups = 0
-			tick.Reset(time.Second * 1)
-		}
-	}()
+// FrameTime returns the interval between the two most recent draws, including vsync.
+func (g *Game) FrameTime() time.Duration { return g.frameTime }
 
+// Run processes updates and draws until Escape, window close or [Game.Quit].
+// It releases scene and GPU resources before returning.
+func (g *Game) Run() { g.run(nil) }
+
+func (g *Game) run(profile *frameProfile) {
+	defer runtime.UnlockOSThread()
+	defer g.window.Terminate()
+	defer releaseGPU()
+	defer g.Assets.Unload()
+	defer g.exitScene()
+	g.applyScene()
 	prev := time.Now()
-	var acc float64 //LAG
-
-	for {
-		dispW, dispH = g.window.getFramebuffer()
-		delta := time.Since(prev).Seconds()
-		prev = time.Now()
-		acc += delta
-
+	var lastDraw time.Time
+	var acc time.Duration
+	for !g.quit {
 		g.window.pollEvents()
-		for acc >= targetDelta.Seconds() {
-			g.update()
-			Input.update()
-			ups++
-			acc -= targetDelta.Seconds()
+		Input.pollGamepad()
+		if g.window.closed() || Input.KeyOnce(KeyEscape) {
+			return
 		}
-
-		// Rendering
-		Renderer.render()
+		now := time.Now()
+		n := steps(&acc, now.Sub(prev))
+		prev = now
+		if profile != nil {
+			n = 1
+		}
+		for range n {
+			g.scene.Update(targetDelta)
+			Input.endTick()
+			if g.quit {
+				return
+			}
+			g.applyScene()
+		}
+		dispW, dispH = g.window.getFramebuffer()
+		if dispW == 0 || dispH == 0 {
+			time.Sleep(targetDelta)
+			continue
+		}
+		drawStart := time.Now()
+		if !lastDraw.IsZero() {
+			g.frameTime = drawStart.Sub(lastDraw)
+		}
+		lastDraw = drawStart
+		Input.beginFrame()
+		g.reloadShaders(drawStart)
+		g.scene.Draw()
+		Input.endFrame()
+		calls := Renderer.render()
 		g.window.redraw()
-
-		fps++
-
-		// Slow down if running too fast
-		if fps > 120 {
-			time.Sleep(time.Millisecond * 20)
+		if profile != nil && profile.record(calls) {
+			return
 		}
-
-		if g.quit {
-			g.window.close()
-			break
+		if !g.quit {
+			g.applyScene()
 		}
 	}
-
-	g.window.Terminate()
-	runtime.UnlockOSThread()
 }
 
+// SetScene requests a switch before the next update or draw. The last
+// request wins. Scenes may implement Enter() and/or Exit() for setup and
+// teardown. Exit also runs before GPU shutdown.
 func (g *Game) SetScene(s Scene) {
-	Input.pauseInput(time.Millisecond * 300)
-	g.scene = s
+	if s == nil {
+		panic("engine: nil scene")
+	}
+	g.pending = s
 }
 
-func (g *Game) update() {
-	if Input.KeyDown(KeyEscape) {
-		g.Quit()
+func (g *Game) exitScene() {
+	if s, ok := g.scene.(interface{ Exit() }); ok {
+		s.Exit()
+	}
+	if g.scene != nil && g.SceneAssets != nil {
+		g.SceneAssets.Unload()
+	}
+	g.scene = nil
+}
+
+func (g *Game) applyScene() {
+	if g.pending == nil {
 		return
 	}
-	g.scene.Update()
+	next := g.pending
+	g.pending = nil
+	g.exitScene()
+	g.scene = next
+	Input.beginFrame()
+	Input.endTick()
+	Input.endFrame()
+	if s, ok := next.(interface{ Enter() }); ok {
+		s.Enter()
+	}
 }
 
 func (g *Game) Quit() {

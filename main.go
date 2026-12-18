@@ -1,6 +1,7 @@
 package main
 
 import (
+	"embed"
 	"flag"
 	"log"
 	"os"
@@ -10,6 +11,10 @@ import (
 	"github.com/R-Mckenzie/go-engine/engine"
 )
 
+//go:embed res/*.tmx res/atlas.tsx res/*.png res/ProggyClean.ttf res/*.mp3 shaders/*.glsl
+//go:embed "res/3 Dude_Monster/Dude_Monster_Run_6.png" "res/3 Dude_Monster/Dude_Monster_Idle_4.png" "res/3 Dude_Monster/Dude_Monster_Attack1_4.png"
+var gameFiles embed.FS
+
 const width, height = 32.0 * 30, 32.0 * 20
 
 var cpuprofile = flag.String("cpuprofile", "", "write cpu profile to `file`")
@@ -17,7 +22,20 @@ var memprofile = flag.String("memprofile", "", "write memory profile to `file`")
 
 func main() {
 	// Profiling -- only happens if we supply the data
+	profileFrames := flag.Bool("profile-crypt", false, "measure 120 frames in the crypt and exit")
+	profileHall := flag.Bool("profile-hall", false, "measure 120 frames in the starting hall and exit")
+	zoom := flag.Float64("profile-zoom", 1, "camera zoom for the hall profile")
+	unculled := flag.Bool("profile-unculled", false, "submit the whole hall for a comparison profile")
+	watch := flag.Bool("watch-shaders", false, "reload changed GLSL files during play")
+	check := flag.Bool("check-assets", false, "check embedded files without a display and exit")
 	flag.Parse()
+	if *check {
+		if err := checkAssets(); err != nil {
+			log.Fatal(err)
+		}
+		log.Print("Embedded assets OK")
+		return
+	}
 	if *cpuprofile != "" {
 		f, err := os.Create(*cpuprofile)
 		if err != nil {
@@ -32,13 +50,27 @@ func main() {
 
 	// ==================================
 	// Code for actually running the game
-	game := engine.CreateGame(width, height)
-	s2 := newScene2(game)
-	s := newScene(game, s2)
-	game.SetScene(s)
-	game.Run()
+	game := engine.CreateGameFS(width, height, gameFiles)
+	if *watch {
+		game.WatchShaders()
+	}
+	rooms := newRooms(game)
+	if *profileHall {
+		hall := rooms["hall"].(*testScene)
+		hall.camera.SetZoom(float32(*zoom))
+		game.SetScene(hall)
+		log.Printf("Hall zoom %gx, culling %t", hall.camera.Zoom(), !*unculled)
+		game.RunFrameProfileWithCulling(!*unculled)
+	} else if *profileFrames {
+		game.SetScene(rooms["crypt"])
+		game.RunFrameProfile()
+	} else {
+		hall := rooms["hall"].(*testScene)
+		hall.restoreSettings()
+		game.SetScene(hall)
+		game.Run()
+	}
 
-	defer game.Quit()
 	// ==================================
 
 	// profiling

@@ -3,7 +3,7 @@ package engine
 import (
 	"log"
 
-	"github.com/go-gl/glfw/v3.2/glfw"
+	"github.com/go-gl/glfw/v3.3/glfw"
 )
 
 type window struct {
@@ -49,7 +49,7 @@ func createWindow(width, height int) *window {
 	})
 
 	win.MakeContextCurrent()
-	glfw.SwapInterval(0)
+	glfw.SwapInterval(1)
 
 	log.Println("Created window")
 	return gameWindow
@@ -100,4 +100,13 @@ func (w *window) Terminate() {
 
 func WindowSize() (int, int) {
 	return glfw.GetCurrentContext().GetSize()
+}
+
+// SetVSync requests synchronization with the display on the game thread.
+func (g *Game) SetVSync(enabled bool) {
+	if enabled {
+		glfw.SwapInterval(1)
+	} else {
+		glfw.SwapInterval(0)
+	}
 }

@@ -3,8 +3,11 @@ package engine
 import (
 	_ "embed"
 	"fmt"
+	"io/fs"
+	"log"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
 	"github.com/go-gl/mathgl/mgl32"
@@ -25,26 +28,34 @@ var ppVertexShaderSource string
 //go:embed shaders/uiFragment.glsl
 var uiFragmentSource string
 
-type Shader struct {
+type Shader struct{ *program }
+
+type program struct {
 	id       uint32
 	uniforms map[string]int32
 }
 
 var shaderMap map[string]Shader
 
-func loadShader(vertex, fragment string) Shader {
-	shader := NewShaderFromFile(vertex, fragment)
-	return shader
-}
-
 func LoadShader(vertex, fragment, name string) {
 	shader := NewShaderFromFile(vertex, fragment)
 	shaderMap[name] = shader
 }
 
-func createGLShader(vShader, fShader uint32) (Shader, error) {
+func linkProgram(vertex, fragment string) (uint32, error) {
+	vShader, err := compileShader(vertex, gl.VERTEX_SHADER)
+	if err != nil {
+		return 0, err
+	}
+	defer gl.DeleteShader(vShader)
+	fShader, err := compileShader(fragment, gl.FRAGMENT_SHADER)
+	if err != nil {
+		return 0, err
+	}
+	defer gl.DeleteShader(fShader)
 	// Create program and bind shaders
 	id := gl.CreateProgram()
+
 	gl.AttachShader(id, vShader)
 	gl.AttachShader(id, fShader)
 	gl.LinkProgram(id)
@@ -57,39 +68,98 @@ func createGLShader(vShader, fShader uint32) (Shader, error) {
 		gl.GetProgramiv(id, gl.INFO_LOG_LENGTH, &logLength)
 		log := strings.Repeat("\x00", int(logLength+1))
 		gl.GetProgramInfoLog(id, logLength, nil, gl.Str(log))
-		return Shader{}, fmt.Errorf("shader linking error: %v", log)
+		gl.DeleteProgram(id)
+		return 0, fmt.Errorf("shader linking error: %v", log)
 	}
 
-	gl.DeleteShader(vShader)
-	gl.DeleteShader(fShader)
-	return Shader{id, make(map[string]int32)}, nil
+	return id, nil
 }
 
 func NewShaderFromString(vertexSrc, fragmentSrc string) Shader {
-	vShader, err := compileShader(vertexSrc, gl.VERTEX_SHADER)
+	id, err := linkProgram(vertexSrc, fragmentSrc)
 	if err != nil {
 		panic(err)
 	}
-	fShader, err := compileShader(fragmentSrc, gl.FRAGMENT_SHADER)
-	if err != nil {
-		panic(err)
-	}
-	shader, err := createGLShader(vShader, fShader)
-	if err != nil {
-		panic(err)
-	}
-	return shader
+	s := Shader{&program{id, make(map[string]int32)}}
+	gpuCleanup = append(gpuCleanup, func() { gl.DeleteProgram(s.id) })
+	return s
 }
 
+type shaderFiles struct {
+	shader                   Shader
+	vertex, fragment         string
+	lastVertex, lastFragment string
+	lastError                string
+}
+
+var watchedShaders []shaderFiles
+
 func NewShaderFromFile(vertexPath, fragmentPath string) Shader {
-	// Compile shader src
-	vShader := loadShaderFile(vertexPath, gl.VERTEX_SHADER)
-	fShader := loadShaderFile(fragmentPath, gl.FRAGMENT_SHADER)
-	shader, err := createGLShader(vShader, fShader)
+	return loadShaderFiles(vertexPath, fragmentPath, os.ReadFile)
+}
+
+// LoadShader registers a shader from the asset filesystem. WatchShaders still polls disk for edits.
+func (a *Assets) LoadShader(vertex, fragment, name string) {
+	shaderMap[name] = loadShaderFiles(vertex, fragment, func(path string) ([]byte, error) { return fs.ReadFile(a.files, path) })
+}
+
+func loadShaderFiles(vertexPath, fragmentPath string, read func(string) ([]byte, error)) Shader {
+	files := shaderFiles{vertex: vertexPath, fragment: fragmentPath}
+	v, f, err := files.read(read)
 	if err != nil {
 		panic(err)
 	}
-	return shader
+	files.shader = NewShaderFromString(v, f)
+	files.lastVertex, files.lastFragment = v, f
+	watchedShaders = append(watchedShaders, files)
+	return files.shader
+}
+
+func (w *shaderFiles) read(readFile func(string) ([]byte, error)) (string, string, error) {
+	v, err := readFile(w.vertex)
+	if err != nil {
+		return "", "", err
+	}
+	f, err := readFile(w.fragment)
+	return string(v), string(f), err
+}
+
+// WatchShaders enables live editing from the repository root.
+func (g *Game) WatchShaders() {
+	g.watchShaders = true
+}
+
+func (g *Game) reloadShaders(now time.Time) {
+	if !g.watchShaders || now.Before(g.nextShaderCheck) {
+		return
+	}
+	g.nextShaderCheck = now.Add(500 * time.Millisecond)
+	for i := range watchedShaders {
+		w := &watchedShaders[i]
+		v, f, err := w.read(os.ReadFile)
+		if err != nil {
+			if w.lastError != err.Error() {
+				log.Print(err)
+				w.lastError = err.Error()
+			}
+			continue
+		}
+		w.lastError = ""
+		if v == w.lastVertex && f == w.lastFragment {
+			continue
+		}
+		w.lastVertex, w.lastFragment = v, f
+		id, err := linkProgram(v, f)
+		if err != nil {
+			log.Printf("Keeping previous shader (%s, %s): %v", w.vertex, w.fragment, err)
+			continue
+		}
+		old := w.shader.id
+		w.shader.id = id
+		clear(w.shader.uniforms)
+		gl.DeleteProgram(old)
+		log.Printf("Reloaded %s and %s", w.vertex, w.fragment)
+	}
 }
 
 func (s Shader) Use() {
@@ -149,13 +219,17 @@ func (s *Shader) UniformLoc(name string) int32 {
 	n := gl.Str(name + "\x00") // OpgenGL requires null termination character
 	loc, ok := s.uniforms[name]
 	if !ok {
-		s.uniforms[name] = gl.GetUniformLocation(s.id, n)
+		loc = gl.GetUniformLocation(s.id, n)
+		s.uniforms[name] = loc
 	}
 
 	return loc
 }
 
 func compileShader(src string, shaderType uint32) (uint32, error) {
+	if len(src) == 0 {
+		return 0, fmt.Errorf("empty shader source")
+	}
 	if src[len(src)-1] != '\x00' {
 		src += string('\x00')
 	}
@@ -172,24 +246,8 @@ func compileShader(src string, shaderType uint32) (uint32, error) {
 		gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, &logLength)
 		log := strings.Repeat("\x00", int(logLength+1))
 		gl.GetShaderInfoLog(shader, logLength, nil, gl.Str(log))
-		return 0, fmt.Errorf("failed to compile %v: %v", src, log)
+		gl.DeleteShader(shader)
+		return 0, fmt.Errorf("shader compilation failed: %v", log)
 	}
 	return shader, nil
-}
-
-func loadShaderFile(filepath string, sType uint32) uint32 {
-	// Read source file
-	text, err := os.ReadFile(filepath)
-	if err != nil {
-		panic(err)
-	}
-	text = append(text, '\x00')
-	src := string(text)
-
-	// Compile shader
-	shader, err := compileShader(src, sType)
-	if err != nil {
-		panic(err)
-	}
-	return shader
 }

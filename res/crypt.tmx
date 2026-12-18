@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.9" orientation="orthogonal" renderorder="right-down" width="15" height="10" tilewidth="32" tileheight="32" infinite="0" nextlayerid="5" nextobjectid="10">
+ <tileset firstgid="1" source="atlas.tsx"/>
+ <layer id="1" name="Ground" width="15" height="10">
+  <data encoding="csv">
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4,
+4,4,4,4,4,4,4,4,4,4,4,4,4,4,4
+  </data>
+ </layer>
+ <layer id="4" name="Details" width="15" height="10">
+  <data encoding="csv">
+19,19,19,19,19,19,19,19,19,19,19,19,19,19,19,
+19,0,0,23,0,18,0,0,23,22,0,0,0,18,19,
+19,0,0,0,19,18,0,0,0,23,19,0,18,18,19,
+19,0,0,23,19,18,0,0,0,22,19,0,0,18,19,
+19,23,0,0,22,0,0,0,0,0,22,22,0,22,19,
+19,0,18,0,0,0,0,18,22,0,18,23,0,0,19,
+19,23,18,0,19,18,0,23,0,0,19,0,22,0,19,
+19,0,0,0,19,0,0,18,18,0,19,0,0,18,19,
+19,18,0,18,18,18,0,18,18,0,0,0,0,0,19,
+19,19,19,19,19,19,19,19,19,19,19,19,19,19,19
+  </data>
+ </layer>
+ <layer id="2" name="Collision" width="15" height="10">
+  <data encoding="csv">
+5,5,5,5,5,5,5,5,5,5,5,5,5,5,5,
+5,0,0,0,0,0,0,0,0,0,0,0,0,0,5,
+5,0,0,0,5,0,0,0,0,0,5,0,0,0,5,
+5,0,0,0,5,0,0,0,0,0,5,0,0,0,5,
+5,0,0,0,0,0,0,0,0,0,0,0,0,0,5,
+5,0,0,0,0,0,0,0,0,0,0,0,0,0,5,
+5,0,0,0,5,0,0,0,0,0,5,0,0,0,5,
+5,0,0,0,5,0,0,0,0,0,5,0,0,0,5,
+5,0,0,0,0,0,0,0,0,0,0,0,0,0,5,
+5,5,5,5,5,5,5,5,5,5,5,5,5,5,5
+  </data>
+ </layer>
+ <objectgroup id="3" name="Gameplay">
+  <object id="1" class="Spawn" x="144" y="144" name="start"><point/></object>
+  <object id="2" class="Guard" x="272" y="144"><point/></object>
+  <object id="3" class="Guard" x="400" y="144"><point/></object>
+  <object id="4" class="Door" x="64" y="128" width="32" height="32">
+   <properties><property name="target" value="vault"/></properties>
+  </object>
+  <object id="5" class="Door" x="384" y="128" width="32" height="32">
+   <properties><property name="target" value="sanctum"/><property name="unlock" value="clear"/></properties>
+  </object>
+  <object id="6" class="Torch" x="112" y="48"><point/></object>
+  <object id="7" class="Torch" x="112" y="272"><point/></object>
+  <object id="8" class="Torch" x="368" y="48"><point/></object>
+  <object id="9" class="Torch" x="368" y="272"><point/></object>
+ </objectgroup>
+</map>

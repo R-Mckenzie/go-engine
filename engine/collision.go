@@ -1,7 +1,5 @@
 package engine
 
-import "log"
-
 type Collider struct {
 	width  int
 	height int
@@ -18,6 +16,9 @@ func NewCollider(width, height, x, y int) Collider {
 	}
 }
 
+// Center returns the pixel coordinates used by NewCollider and SetPos.
+func (c Collider) Center() (int, int) { return c.X + c.width/2, c.Y + c.height/2 }
+
 func (c Collider) SetPos(x, y int) Collider {
 	return Collider{
 		c.width,
@@ -27,50 +28,39 @@ func (c Collider) SetPos(x, y int) Collider {
 	}
 }
 
-// Returns true if a and b intersect
-func Collides(a, b Collider) bool {
-	return a.X < b.X+b.width && a.X+a.width > b.X && a.Y < b.Y+b.height && a.Y+a.height > b.Y
+// Contains tests a world point, excluding the right and bottom edges.
+func (c Collider) Contains(x, y float32) bool {
+	return x >= float32(c.X) && x < float32(c.X+c.width) && y >= float32(c.Y) && y < float32(c.Y+c.height)
 }
 
-func getTileIndex(t Tilemap, x, y int) int {
-	gx := x / t.tileSize
-	gy := y / t.tileSize
-	idx := gy*t.width + gx
-	return idx
+// Returns true if a and b intersect
+func Collides(a, b Collider) bool {
+	return a.width > 0 && a.height > 0 && b.width > 0 && b.height > 0 &&
+		a.X < b.X+b.width && a.X+a.width > b.X && a.Y < b.Y+b.height && a.Y+a.height > b.Y
 }
 
 func CollidesMapPoint(t Tilemap, x, y int) bool {
-	if x < 0 || x > t.width*t.tileSize || y < 0 || y > t.height*t.tileSize {
-		return true
-	}
-	return t.collision[getTileIndex(t, x, y)] != -1
+	return CollidesMapCollider(t, Collider{width: 1, height: 1, X: x, Y: y})
 }
 
-// True if the collider collides with tilemap collision layer
+// Map edges are solid. A rectangle occupies [X,X+width) and [Y,Y+height).
 func CollidesMapCollider(t Tilemap, c Collider) bool {
-	if c.X < 0 || c.X+c.width > t.width*t.tileSize || c.Y < 0 || c.Y+c.height > t.height*t.tileSize {
+	w, h := t.PixelSize()
+	if c.width <= 0 || c.height <= 0 {
+		return false
+	}
+	if c.X < 0 || c.Y < 0 || c.X > w-c.width || c.Y > h-c.height {
 		return true
 	}
-
-	tlx, tly := c.X, c.Y
-	trx, try := (c.X + c.width), c.Y
-	blx, bly := c.X, (c.Y + c.height)
-	brx, bry := (c.X + c.width), (c.Y + c.height)
-
-	// sometimes we were crashing because we tried to access out of bounds
-	p := getTileIndex(t, tlx, tly)
-	q := getTileIndex(t, trx, try)
-	r := getTileIndex(t, brx, bry)
-	s := getTileIndex(t, blx, bly)
-
-	if p >= len(t.collision) || q >= len(t.collision) || r >= len(t.collision) || s >= len(t.collision) {
-		log.Println("colliders out of bounds")
-		return true
+	if len(t.collision) == 0 {
+		return false
 	}
-
-	if t.collision[p] != -1 || t.collision[q] != -1 || t.collision[r] != -1 || t.collision[s] != -1 {
-		return true
+	for y := c.Y / t.tileSize; y <= (c.Y+c.height-1)/t.tileSize; y++ {
+		for x := c.X / t.tileSize; x <= (c.X+c.width-1)/t.tileSize; x++ {
+			if t.collision[y*t.width+x] != -1 {
+				return true
+			}
+		}
 	}
-
 	return false
 }
