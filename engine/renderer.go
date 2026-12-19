@@ -12,12 +12,12 @@ const MAX_LIGHTS = 15
 
 type renderer struct {
 	renderBuffer    []renderItem
-	spriteMesh      mesh
+	spriteMesh      *mesh
 	batchVertices   []float32
 	batchIndices    []uint32
 	uiBuffer        []renderItem
 	lastUIRect      bool
-	uiMesh          mesh
+	uiMesh          *mesh
 	ambientLight    mgl32.Vec3
 	activeCam       Camera
 	bounds          viewport
@@ -25,11 +25,14 @@ type renderer struct {
 	projection      mgl32.Mat4
 	postShader      Shader
 	lights          []Light
+	droppedLights   int
 	postFB          frameBuffer
+	bloom           bloomPass
 	screenTransform Transform
 }
 
 type renderItem struct {
+	effects              mgl32.Vec2
 	emission             Image
 	strength             float32
 	model                mgl32.Mat4
@@ -58,9 +61,15 @@ type Renderer2D interface {
 	PushItem(renderable)
 	// PushLight adds a point light, subject to camera culling and MAX_LIGHTS.
 	PushLight(Light)
+	// DroppedLights counts visible submissions beyond the first MAX_LIGHTS
+	// since BeginScene. Read it after submitting lights, e.g. in OnHUD.
+	DroppedLights() int
 	PushUI(renderItem)
+	// SetBloom sets the emission blur radius in logical pixels (maximum 32)
+	// and additive intensity for this frame after BeginScene. Zero disables it.
+	SetBloom(radius, intensity float32)
 	SetPostShader(string)
-	render() (calls int)
+	render(display displayRect) (calls int)
 	beginUI()
 	pushRect(x, y, w, h float32, colour mgl32.Vec4)
 }
@@ -122,7 +131,7 @@ func Renderer2DInit(width, height float32) Renderer2D {
 }
 
 func pushLightUniforms(lights []Light) {
-	positions := make([]float32, 0, MAX_LIGHTS*3) // vec3
+	positions := make([]float32, 0, MAX_LIGHTS*4) // xyz and radius
 	falloffs := make([]float32, 0, MAX_LIGHTS*3)  // vec3
 	colours := make([]float32, 0, MAX_LIGHTS*4)   // vec4
 
@@ -131,17 +140,17 @@ func pushLightUniforms(lights []Light) {
 			light := lights[i]
 			position := light.position
 
-			positions = append(positions, position[0], position[1], position[2])
+			positions = append(positions, position[0], position[1], position[2], light.radius)
 			falloffs = append(falloffs, light.Falloffs[0], light.Falloffs[1], light.Falloffs[2])
 			colours = append(colours, light.Colour[0], light.Colour[1], light.Colour[2], light.Colour[3])
 		} else {
-			positions = append(positions, 0, 0, 0)
+			positions = append(positions, 0, 0, 0, 0)
 			falloffs = append(falloffs, 0, 0, 0)
 			colours = append(colours, 0, 0, 0, 0)
 		}
 	}
 
-	objectShader.SetVec3Array("lightPos", MAX_LIGHTS, positions)
+	objectShader.SetVec4Array("lightPos", MAX_LIGHTS, positions)
 	objectShader.SetVec4Array("lightColour", MAX_LIGHTS, colours)
 	objectShader.SetVec3Array("falloff", MAX_LIGHTS, falloffs)
 }
@@ -149,6 +158,7 @@ func pushLightUniforms(lights []Light) {
 func (r *renderer) BeginScene(c Camera, ambientLight mgl32.Vec3, exposure float32) {
 	r.renderBuffer = r.renderBuffer[:0]
 	r.lights = r.lights[:0]
+	r.droppedLights = 0
 	r.uiBuffer = r.uiBuffer[:0]
 	r.activeCam = c
 	r.bounds = cameraBounds(c)
@@ -156,6 +166,7 @@ func (r *renderer) BeginScene(c Camera, ambientLight mgl32.Vec3, exposure float3
 		r.bounds = viewport{}
 	}
 	r.ambientLight = ambientLight
+	r.SetBloom(16, 0.8)
 
 	objectShader.Use()
 	objectShader.SetInt("u_emission", 2)
@@ -175,8 +186,14 @@ func (r *renderer) PushItem(renderable renderable) {
 	r.renderBuffer = renderable.appendItems(r.renderBuffer, r.bounds)
 }
 
+func (r *renderer) DroppedLights() int { return r.droppedLights }
+
 func (r *renderer) PushLight(light Light) {
-	if len(r.lights) >= MAX_LIGHTS || !r.bounds.seesLight(light) {
+	if !r.bounds.seesLight(light) {
+		return
+	}
+	if len(r.lights) >= MAX_LIGHTS {
+		r.droppedLights++
 		return
 	}
 	r.lights = append(r.lights, light)
@@ -220,7 +237,7 @@ func (r *renderer) drawSprites(items []renderItem) int {
 	vertices, indices := r.batchVertices[:0], r.batchIndices[:0]
 	count := 0
 	for _, item := range items {
-		if !item.sprite || item.image != first.image || item.useNormals != first.useNormals || item.normals != first.normals || item.emission != first.emission || item.strength != first.strength {
+		if !item.sprite || item.image != first.image || item.useNormals != first.useNormals || item.normals != first.normals || item.emission != first.emission || item.strength != first.strength || item.effects != first.effects {
 			break
 		}
 		model := item.model
@@ -242,9 +259,10 @@ func (r *renderer) drawSprites(items []renderItem) int {
 	return count
 }
 
-func (r *renderer) render() (calls int) {
+func (r *renderer) render(display displayRect) (calls int) {
 	// Bind scene framebuffer, render to texture
 	r.postFB.use()
+	bloom := r.bloom.prepare(r.postFB, r.renderBuffer)
 	gl.Disable(gl.DEPTH_TEST)
 	gl.Enable(gl.BLEND)
 	gl.BlendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA)
@@ -260,6 +278,7 @@ func (r *renderer) render() (calls int) {
 		gl.ActiveTexture(gl.TEXTURE0)
 		item.image.Use()
 		objectShader.SetFloat("emissionStrength", item.strength)
+		objectShader.SetVec2("spriteEffects", item.effects)
 		if item.strength > 0 {
 			gl.ActiveTexture(gl.TEXTURE2)
 			item.emission.Use()
@@ -284,18 +303,32 @@ func (r *renderer) render() (calls int) {
 		}
 	}
 
+	if bloom {
+		r.bloom.apply(r.postFB)
+		calls += 2
+	}
+
 	// now bind back to default framebuffer and draw a quad plane with the attached framebuffer color texture
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 	gl.Disable(gl.DEPTH_TEST) // disable depth test so screen-space quad isn't discarded due to depth test.
 	gl.Disable(gl.BLEND)
 	gl.Clear(gl.COLOR_BUFFER_BIT)
-	gl.Viewport(0, 0, int32(dispW), int32(dispH))
+	// OpenGL measures the viewport from the bottom left. Clip overflowing
+	// HUD geometry to the same rectangle, leaving the cleared bars black.
+	x, y := int32(display.left), int32(display.fbHeight-display.top-display.height)
+	w, h := int32(display.width), int32(display.height)
+	gl.Viewport(x, y, w, h)
+	if display.width != display.fbWidth || display.height != display.fbHeight {
+		gl.Enable(gl.SCISSOR_TEST)
+		gl.Scissor(x, y, w, h)
+		defer gl.Disable(gl.SCISSOR_TEST)
+	}
 
 	r.postShader.Use()
 	r.postShader.SetInt("u_texture", 0) //GL_TEXTURE0
 	r.postFB.tex.image.Use()
 	gl.BindVertexArray(screenVAO)
-	gl.BindTexture(gl.TEXTURE_2D, r.postFB.tex.image.id)
+	gl.BindTexture(gl.TEXTURE_2D, r.postFB.tex.image.gpuID())
 	calls++
 	gl.DrawElements(gl.TRIANGLES, screenInd, gl.UNSIGNED_INT, nil)
 
@@ -313,7 +346,7 @@ func (r *renderer) render() (calls int) {
 		r.uiMesh.upload(v.vertices, v.elements, gl.STREAM_DRAW)
 		v.image.Use()
 		uiShader.loadUniforms(GetMatrix(v.transform), mgl32.Translate3D(0, 0, -10), r.projection)
-		uiShader.SetBool("u_solid", v.image.id == 0)
+		uiShader.SetBool("u_solid", v.image.gpuID() == 0)
 		uiShader.SetVec4("u_colour", v.colour)
 		calls++
 		gl.DrawElements(gl.TRIANGLES, int32(len(v.elements)), gl.UNSIGNED_INT, nil)
@@ -333,16 +366,16 @@ type frameBuffer struct {
 func newFrameBuffer(w, h int32) frameBuffer {
 	var fbo uint32
 	gl.GenFramebuffers(1, &fbo)
-	gpuCleanup = append(gpuCleanup, func() { gl.DeleteFramebuffers(1, &fbo) })
+	trackGPUCleanup(func() { gl.DeleteFramebuffers(1, &fbo) })
 	gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
 
 	tex := NewBlankTexture(float32(w), float32(h))
 
-	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex.image.id, 0)
+	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex.image.gpuID(), 0)
 
 	var rbo uint32
 	gl.GenRenderbuffers(1, &rbo)
-	gpuCleanup = append(gpuCleanup, func() { gl.DeleteRenderbuffers(1, &rbo) })
+	trackGPUCleanup(func() { gl.DeleteRenderbuffers(1, &rbo) })
 	gl.BindRenderbuffer(gl.RENDERBUFFER, rbo)
 
 	gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h)
@@ -393,24 +426,28 @@ func quad(width, height float32, uv mgl32.Vec4) ([]float32, []uint32) {
 
 // returns vao, vbo, indices
 func genVAO(p []float32, i []uint32) (uint32, uint32, int32) {
+	m, indices := genMesh(p, i)
+	return m.vao, m.vbo, indices
+}
+
+func genMesh(p []float32, i []uint32) (*mesh, int32) {
 	m := newMesh()
 	m.upload(p, i, gl.STATIC_DRAW)
 	gl.BindVertexArray(0)
-	return m.vao, m.vbo, int32(len(i))
+	return m, int32(len(i))
 }
 
-type mesh struct{ vao, vbo, ebo uint32 }
+type mesh struct {
+	vao, vbo, ebo uint32
+	cleanup       *gpuCleanupEntry
+}
 
-func newMesh() mesh {
-	var m mesh
+func newMesh() *mesh {
+	m := &mesh{}
 	gl.GenVertexArrays(1, &m.vao)
 	gl.GenBuffers(1, &m.vbo)
 	gl.GenBuffers(1, &m.ebo)
-	gpuCleanup = append(gpuCleanup, func() {
-		gl.DeleteVertexArrays(1, &m.vao)
-		gl.DeleteBuffers(1, &m.vbo)
-		gl.DeleteBuffers(1, &m.ebo)
-	})
+	m.cleanup = trackGPUCleanup(m.releaseGL)
 	gl.BindVertexArray(m.vao)
 	gl.BindBuffer(gl.ARRAY_BUFFER, m.vbo)
 	gl.BindBuffer(gl.ELEMENT_ARRAY_BUFFER, m.ebo)
@@ -422,20 +459,81 @@ func newMesh() mesh {
 	return m
 }
 
-func (m mesh) upload(vertices []float32, indices []uint32, usage uint32) {
+func (m *mesh) upload(vertices []float32, indices []uint32, usage uint32) {
+	if m == nil || m.vao == 0 {
+		return
+	}
 	gl.BindVertexArray(m.vao)
 	gl.BindBuffer(gl.ARRAY_BUFFER, m.vbo)
 	gl.BufferData(gl.ARRAY_BUFFER, len(vertices)*4, gl.Ptr(vertices), usage)
 	gl.BufferData(gl.ELEMENT_ARRAY_BUFFER, len(indices)*4, gl.Ptr(indices), usage)
 }
 
+func (m *mesh) Close() {
+	if m == nil {
+		return
+	}
+	if m.cleanup != nil {
+		cleanup := m.cleanup
+		m.cleanup = nil
+		cleanup.release()
+		return
+	}
+	m.releaseGL()
+}
+
+func (m *mesh) releaseGL() {
+	if m == nil {
+		return
+	}
+	if m.vao != 0 {
+		gl.DeleteVertexArrays(1, &m.vao)
+		m.vao = 0
+	}
+	if m.vbo != 0 {
+		gl.DeleteBuffers(1, &m.vbo)
+		m.vbo = 0
+	}
+	if m.ebo != 0 {
+		gl.DeleteBuffers(1, &m.ebo)
+		m.ebo = 0
+	}
+}
+
 // Resources belong to the current game and must be deleted before GLFW terminates.
-var gpuCleanup []func()
+type gpuCleanupEntry struct {
+	cleanup func()
+	index   int
+}
+
+var gpuCleanup []*gpuCleanupEntry
+
+func trackGPUCleanup(cleanup func()) *gpuCleanupEntry {
+	entry := &gpuCleanupEntry{cleanup: cleanup, index: len(gpuCleanup)}
+	gpuCleanup = append(gpuCleanup, entry)
+	return entry
+}
+
+func (e *gpuCleanupEntry) release() {
+	if e == nil || e.cleanup == nil {
+		return
+	}
+	cleanup := e.cleanup
+	e.cleanup = nil
+	if e.index >= 0 && e.index < len(gpuCleanup) && gpuCleanup[e.index] == e {
+		last := len(gpuCleanup) - 1
+		gpuCleanup[e.index] = gpuCleanup[last]
+		gpuCleanup[e.index].index = e.index
+		gpuCleanup = gpuCleanup[:last]
+	}
+	cleanup()
+}
 
 func releaseGPU() {
 	watchedShaders = nil
-	for i := len(gpuCleanup) - 1; i >= 0; i-- {
-		gpuCleanup[i]()
-	}
+	cleanup := gpuCleanup
 	gpuCleanup = nil
+	for i := len(cleanup) - 1; i >= 0; i-- {
+		cleanup[i].release()
+	}
 }

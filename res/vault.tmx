@@ -52,9 +52,21 @@
   <object id="4" class="Door" x="384" y="128" width="32" height="32">
    <properties><property name="target" value="crypt"/><property name="unlock" value="clear"/></properties>
   </object>
-  <object id="5" class="Torch" x="112" y="48"><point/></object>
-  <object id="6" class="Torch" x="112" y="272"><point/></object>
-  <object id="7" class="Torch" x="368" y="48"><point/></object>
-  <object id="8" class="Torch" x="368" y="272"><point/></object>
+  <object id="5" class="Torch" x="112" y="48">
+   <properties><property name="color" type="color" value="#ff55caff"/></properties>
+   <point/>
+  </object>
+  <object id="6" class="Torch" x="112" y="272">
+   <properties><property name="color" type="color" value="#ff55caff"/></properties>
+   <point/>
+  </object>
+  <object id="7" class="Torch" x="368" y="48">
+   <properties><property name="color" type="color" value="#ff55caff"/></properties>
+   <point/>
+  </object>
+  <object id="8" class="Torch" x="368" y="272">
+   <properties><property name="color" type="color" value="#ff55caff"/></properties>
+   <point/>
+  </object>
  </objectgroup>
 </map>

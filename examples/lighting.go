@@ -1,6 +1,7 @@
 package main
 
 import (
+	"log"
 	"math"
 	"time"
 
@@ -14,9 +15,14 @@ type lightingScene struct {
 }
 
 func newLighting(game *engine.Game) engine.Scene {
-	floor := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "res/atlas_n.png", 1)
+	floor, err := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "res/atlas_n.png", 1)
+	if err != nil {
+		log.Fatal(err)
+	}
 	return &lightingScene{floor: floor}
 }
+
+func (s *lightingScene) Exit() { s.floor.Close() }
 
 func (s *lightingScene) Update(dt time.Duration) {
 	s.angle += dt.Seconds()

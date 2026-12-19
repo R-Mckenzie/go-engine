@@ -13,7 +13,9 @@ type viewport struct {
 func cameraBounds(c Camera) viewport {
 	switch cam := c.(type) {
 	case Camera2D:
-		return viewport{cam.X, cam.Y, cam.X + ScreenW/cam.Zoom(), cam.Y + ScreenH/cam.Zoom()}
+		a := cam.ScreenToWorld(mgl32.Vec2{})
+		b := cam.ScreenToWorld(mgl32.Vec2{ScreenW, ScreenH})
+		return viewport{a.X(), a.Y(), b.X(), b.Y()}
 	case *Camera2D:
 		return cameraBounds(*cam)
 	default:
@@ -42,11 +44,17 @@ func (v viewport) seesLight(l Light) bool {
 	if c[3] == 0 {
 		return false
 	}
-	if !v.valid() || f[0] < 0 || f[1] < 0 || f[2] < 0 {
+	if !v.valid() {
 		return true
 	}
 	dx := max(v.left-p[0], p[0]-v.right, 0)
 	dy := max(v.top-p[1], p[1]-v.bottom, 0)
+	if l.radius > 0 {
+		return dx*dx+dy*dy < 4*l.radius*l.radius
+	}
+	if f[0] < 0 || f[1] < 0 || f[2] < 0 {
+		return true
+	}
 	if dx == 0 && dy == 0 {
 		return true
 	}

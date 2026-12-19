@@ -1,0 +1,8 @@
+{
+  "idle": {"image": "res/hero_idle.png", "frameWidth": 32, "frameHeight": 32, "fps": 5},
+  "run": {"image": "res/hero_run.png", "frameWidth": 32, "frameHeight": 32, "fps": 8},
+  "speed": 120,
+  "colliderWidth": 14,
+  "colliderHeight": 8,
+  "footOffset": 10
+}

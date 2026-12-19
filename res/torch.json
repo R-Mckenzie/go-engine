@@ -1,0 +1,8 @@
+{
+  "animation": {"image": "res/torch.png", "frameWidth": 16, "frameHeight": 24, "fps": 9},
+  "scale": 2,
+  "color": "#ff8833",
+  "light": {"radius": 120, "intensity": 1.1, "height": 48, "flicker": 0.16},
+  "embers": 7,
+  "sound": "res/fire.wav"
+}

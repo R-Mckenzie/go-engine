@@ -103,7 +103,8 @@ func (ui *ui) TextInputColors(hint string, x, y float32, widthInChars, fontSize 
 	colour := bg
 	field := textField{x, y, w, h, buf}
 	ui.input.fields = append(ui.input.fields, field)
-	if ui.input.focused == buf || field.contains(ui.input.MousePosition()) {
+	mouse, inside := ui.input.Pointer()
+	if ui.input.focused == buf || (inside && field.contains(mouse)) {
 		colour = bg.Mul(.9).Add(fg.Mul(.1))
 	}
 
@@ -127,8 +128,8 @@ func (ui *ui) Checkbox(label string, val *bool) {
 }
 
 func (ui *ui) regionhit(x, y, w, h float32) bool {
-	mouse := ui.input.MousePosition()
-	if mouse.X() < x || mouse.Y() < y || mouse.X() >= x+w || mouse.Y() >= y+h {
+	mouse, inside := ui.input.Pointer()
+	if !inside || mouse.X() < x || mouse.Y() < y || mouse.X() >= x+w || mouse.Y() >= y+h {
 		return false
 	}
 	return true

@@ -15,13 +15,18 @@ type mapScene struct {
 }
 
 func newMap(game *engine.Game) engine.Scene {
-	hall := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "", 1)
+	hall, err := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "", 1)
+	if err != nil {
+		log.Fatal(err)
+	}
 	start, err := hall.Objects.SpawnPoint("start")
 	if err != nil {
 		log.Fatal(err)
 	}
 	return &mapScene{hall: hall, spawn: mgl32.Vec2{float32(start.X), float32(start.Y)}}
 }
+
+func (s *mapScene) Exit() { s.hall.Close() }
 
 func (s *mapScene) Update(dt time.Duration) {
 	s.hall.Update(dt)

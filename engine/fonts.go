@@ -116,7 +116,8 @@ func (f *Font) genNewFontSize(size int) {
 	var tex uint32
 	gl.GenTextures(1, &tex)
 	if !f.managed {
-		gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &tex) })
+		id := tex
+		trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
 	}
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)

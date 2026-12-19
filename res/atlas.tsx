@@ -8,4 +8,14 @@
    <frame tileid="9" duration="600"/>
   </animation>
  </tile>
+ <tile id="14">
+  <properties>
+   <property name="waveStepMS" type="int" value="150"/>
+  </properties>
+ </tile>
+ <tile id="23">
+  <properties>
+   <property name="waveStepMS" type="int" value="180"/>
+  </properties>
+ </tile>
 </tileset>

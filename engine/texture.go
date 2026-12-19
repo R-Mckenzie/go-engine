@@ -2,6 +2,7 @@ package engine
 
 import (
 	"bytes"
+	"fmt"
 	"image"
 	"os"
 
@@ -12,9 +13,10 @@ import (
 )
 
 type Image struct {
-	id     uint32
-	width  float32
-	height float32
+	id      uint32
+	width   float32
+	height  float32
+	cleanup *gpuCleanupEntry
 }
 
 func NewImage(filepath string) (Image, error) {
@@ -24,7 +26,8 @@ func NewImage(filepath string) (Image, error) {
 	}
 	img, err := decodeImage(data)
 	if err == nil {
-		gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &img.id) })
+		id := img.id
+		img.cleanup = trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
 	}
 	return img, err
 }
@@ -38,21 +41,7 @@ func decodeImage(data []byte) (Image, error) {
 	w := img.Bounds().Max.X
 	h := img.Bounds().Max.Y
 
-	pixels := make([]byte, w*h*4)
-	bIndex := 0
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			pixels[bIndex] = byte(r / 256)
-			bIndex++
-			pixels[bIndex] = byte(g / 256)
-			bIndex++
-			pixels[bIndex] = byte(b / 256)
-			bIndex++
-			pixels[bIndex] = byte(a / 256)
-			bIndex++
-		}
-	}
+	pixels := imagePixels(img)
 
 	var tex uint32
 	gl.GenTextures(1, &tex)
@@ -70,10 +59,48 @@ func decodeImage(data []byte) (Image, error) {
 	}, nil
 }
 
+func imagePixels(img image.Image) []byte {
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	pixels := make([]byte, w*h*4)
+	bIndex := 0
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			r, g, b, a := img.At(x, y).RGBA()
+			pixels[bIndex] = byte(r / 256)
+			bIndex++
+			pixels[bIndex] = byte(g / 256)
+			bIndex++
+			pixels[bIndex] = byte(b / 256)
+			bIndex++
+			pixels[bIndex] = byte(a / 256)
+			bIndex++
+		}
+	}
+
+	return pixels
+}
+
+// Keep the texture name stable for existing sprites, materials and atlas UVs.
+func (i Image) replacePixels(data []byte) error {
+	img, _, err := image.Decode(bytes.NewReader(data))
+	if err != nil {
+		return err
+	}
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	if w != int(i.width) || h != int(i.height) {
+		return fmt.Errorf("expected %gx%g pixels, got %dx%d", i.width, i.height, w, h)
+	}
+	pixels := imagePixels(img)
+	gl.BindTexture(gl.TEXTURE_2D, i.id)
+	gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, int32(w), int32(h), gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(pixels))
+	return nil
+}
+
 func NewBlankImage(width, height float32) Image {
 	var tex uint32
 	gl.GenTextures(1, &tex)
-	gpuCleanup = append(gpuCleanup, func() { gl.DeleteTextures(1, &tex) })
+	id := tex
+	trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -90,7 +117,14 @@ func NewBlankImage(width, height float32) Image {
 }
 
 func (t Image) Use() {
-	gl.BindTexture(gl.TEXTURE_2D, t.id)
+	gl.BindTexture(gl.TEXTURE_2D, t.gpuID())
+}
+
+func (i Image) gpuID() uint32 {
+	if i.cleanup != nil && i.cleanup.cleanup == nil {
+		return 0
+	}
+	return i.id
 }
 
 type Texture struct {

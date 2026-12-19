@@ -1,10 +1,14 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/R-Mckenzie/go-engine/internal/dungeon"
+)
 
 func TestEmbeddedAssets(t *testing.T) {
 	t.Chdir(t.TempDir())
-	if err := checkAssets(); err != nil {
+	if err := dungeon.CheckAssets(gameFiles); err != nil {
 		t.Fatal(err)
 	}
 }

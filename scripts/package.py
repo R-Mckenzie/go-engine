@@ -40,7 +40,11 @@ def main():
             ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(stage / binary), "."],
             cwd=root, check=True,
         )
-        shutil.copyfile(root / "README.md", stage / "README.md")
+        for document in ("README.md", "ARCHITECTURE.md"):
+            shutil.copyfile(root / document, stage / document)
+        (stage / "docs").mkdir()
+        for guide in (root / "docs").glob("*.md"):
+            shutil.copyfile(guide, stage / "docs" / guide.name)
         archive = Path(shutil.make_archive(str(work / name), archive_format, stage))
         unpacked = work / "unpacked"
         shutil.unpack_archive(archive, unpacked)

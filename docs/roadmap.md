@@ -4,16 +4,28 @@ Build a lightweight Go engine for 2D pixel art games with dynamic lighting.
 Keep OpenGL, GLFW and Tiled, and use a small top-down dungeon crawler to
 guide which features become part of the engine.
 
-**Current status** — Phase 4 implementation is complete and live audio playback
-is confirmed. The remaining Phase 4 check is to verify draw order under load
-in the crypt. Phase 5 covers packaging and distribution. The extended Phase 1
-stability test remains open.
+**Current status** — The 2D API plan has completed Milestones 1–3. Milestone 4
+implementation is complete, including Tiled object factories, reusable torch
+prefabs, character manifests and the themed pause menu. Manual mouse, keyboard
+and gamepad checks remain.
+
+Milestone 5 implementation is complete. It includes live asset editing
+for shaders, textures, prefabs and character manifests, a lighting inspector
+and the [Lantern Garden starter](../README.md#standalone-starter).
+The unpacked starter reproduced an edited light pixel-for-pixel on restart.
+
+Platform and stability work remains open. The independent Milestone 1
+developer walkthrough, high-DPI pointer and physical gamepad checks,
+crypt draw-order check under load, extended stability session, and Windows
+and macOS build and graphics checks are still outstanding.
 
 **Verification** — The graphical smoke test revisits the hall and vault,
 checks resource counts, exercises four zoom levels and fights through the
 crypt. It reloads a mid-combat save from the sanctum, defeats the Warden
 and checks that restarting restores the dungeon. See the
-[verification commands](README.md#verification).
+[verification commands](../README.md#verification).
+
+See the [2D API implementation plan](api-plan.md) for the proposed developer-facing API and example migrations.
 
 ## Phase 1 — Stabilise the engine
 
@@ -70,7 +82,7 @@ without developer tools.
 ## Phase 4 — Improve performance and presentation
 
 - [x] Record frame times, allocations and draw calls in a busy dungeon room.
-      See the [crypt baseline](README.md#crypt-performance-baseline).
+      See the [crypt baseline](performance.md#crypt-performance-baseline).
 - [x] Add stable render layers and Y-sorting, then batch compatible sprites.
 - [x] Cull off-screen sprites and lights and split large tilemaps into chunks.
 - [x] Add particles, tweening, camera shake and hit feedback.
@@ -81,7 +93,7 @@ without developer tools.
 - [ ] Verify that overlapping sprites render in the correct order under load
       in the crypt.
 
-The [starting hall measurements](README.md#starting-hall-performance) show
+The [starting hall measurements](performance.md#starting-hall-performance) show
 that culling reduced draw calls from 15 to 10 at 1× zoom and from 15 to 9
 at 2×. Allocations fell at both zoom levels. Frame times varied across runs.
 
@@ -98,7 +110,7 @@ the reference room renders in the correct order under load.
 - [x] Build and smoke-test the Linux ARM64 archive (Mesa, hall and crypt).
 - [ ] Verify hosted builds and smoke-test Windows and macOS graphics.
 - [x] Automate tests and release builds in CI (GitHub Actions workflow added).
-- [x] Add [API documentation and runnable examples](README.md#engine-api-and-examples) for lighting, maps and animation.
+- [x] Add [API documentation and runnable examples](../README.md#engine-api-and-examples) for lighting, maps, animation, the managed showcase and combat effects.
 
 **Done when** a player can download a release, launch it on a supported
 platform and keep settings and saves between sessions.

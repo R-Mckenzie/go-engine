@@ -64,13 +64,8 @@ func (i *input) setWindow(w *window) {
 	i.window = w
 	w.win.SetMouseButtonCallback(func(_ *glfw.Window, b glfw.MouseButton, a glfw.Action, _ glfw.ModifierKey) {
 		if b >= 0 && b <= glfw.MouseButtonMiddle {
-			if a == glfw.Press {
-				i.presses[b] = i.MousePosition()
-				if b == glfw.MouseButtonLeft {
-					i.focusAt(i.presses[b])
-				}
-			}
-			i.event(MouseLeft+int(b), a)
+			pos, inside := i.Pointer()
+			i.mouseButton(b, a, pos, inside)
 		}
 	})
 	w.win.SetKeyCallback(func(_ *glfw.Window, k glfw.Key, _ int, a glfw.Action, _ glfw.ModifierKey) {
@@ -90,6 +85,20 @@ func (i *input) setWindow(w *window) {
 	})
 }
 
+func (i *input) mouseButton(b glfw.MouseButton, a glfw.Action, pos mgl32.Vec2, inside bool) {
+	if a == glfw.Press {
+		if !inside {
+			return
+		}
+		i.presses[b] = pos
+		if b == glfw.MouseButtonLeft {
+			i.focusAt(pos)
+		}
+	}
+	// A drag can end in a bar. Always release a previously held button.
+	i.event(MouseLeft+int(b), a)
+}
+
 func (i *input) loseFocus() {
 	*i = input{window: i.window, actions: i.actions}
 	i.resetActions(false)
@@ -107,10 +116,18 @@ func (i *input) MousePressPosition(button int) (mgl32.Vec2, bool) {
 	return i.presses[button-MouseLeft], true
 }
 
+// MousePosition returns unclamped logical coordinates. Use Pointer to check bounds.
 func (i *input) MousePosition() mgl32.Vec2 {
+	pos, _ := i.Pointer()
+	return pos
+}
+
+// Pointer returns logical screen coordinates and whether the cursor is inside
+// the game image. Presses in the surrounding bars are ignored.
+func (i *input) Pointer() (mgl32.Vec2, bool) {
 	x, y := i.window.win.GetCursorPos()
-	w, h := i.window.getSize()
-	return mgl32.Vec2{float32(x) * ScreenW / max(1, w), float32(y) * ScreenH / max(1, h)}
+	w, h := i.window.win.GetSize()
+	return i.window.display().pointer(x, y, w, h)
 }
 
 func (i *input) endTick() {
