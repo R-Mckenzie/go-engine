@@ -6,7 +6,8 @@
 in vec2 texCoord;
 in vec2 worldPos;
 
-out vec4 frag_colour;
+layout(location = 0) out vec4 frag_colour;
+layout(location = 1) out vec4 emission;
 
 uniform sampler2D u_texture;   //diffuse map
 uniform sampler2D u_normals;   //normal map
@@ -14,10 +15,11 @@ uniform sampler2D u_normals;   //normal map
 uniform bool useNormals;
 uniform sampler2D u_emission;
 uniform float emissionStrength;
+uniform vec2 spriteEffects; // transparency, white flash
 
 //values used for shading algorithm...
 uniform vec4 ambientLight;    //ambient RGBA -- alpha is intensity 
-uniform vec3 lightPos[MAX_LIGHTS];        //world XY and height in pixels
+uniform vec4 lightPos[MAX_LIGHTS];        // XY, height, radius (zero for legacy lights)
 uniform vec4 lightColour[MAX_LIGHTS];      //light RGBA -- alpha is intensity
 uniform vec3 falloff[MAX_LIGHTS];         //attenuation coefficients
 
@@ -44,6 +46,18 @@ void main() {
 			// World Y points down, while normal maps use positive Y up.
 			vec3 lightDir = vec3((lightPos[i].xy - worldPos) * vec2(1.0, -1.0), lightPos[i].z);
 
+			float radius = lightPos[i].w;
+			if (radius > 0.0) {
+				float q = dot(lightDir.xy, lightDir.xy) / (radius * radius);
+				if (q >= 4.0) continue;
+				// At one radius q=1 and gain=0.1. Fade out by two radii.
+				float gain = (1.0 - smoothstep(1.0, 4.0, q)) / (1.0 + 9.0 * q);
+				// Divide Lambert response by that of a flat surface (height / D).
+				float response = max(dot(N, lightDir) / lightDir.z, 0.0);
+				diffuse += lightColour[i].rgb * lightColour[i].a * gain * response;
+				continue;
+			}
+
 			//Determine distance (used for attenuation) BEFORE we normalize our lightDir
 			float D = length(lightDir);
 
@@ -67,10 +81,13 @@ void main() {
 	//the calculation which brings it all together
 	vec3 intensity = min(vec3(1.0), ambient + diffuse); // don't remember if min is critical, but I think it might be to avoid shifting the hue when multiple lights add up to something very bright.
 	vec3 finalColor = diffuseColour.rgb * intensity;
-	if (emissionStrength > 0.0) {
+	vec3 emitted = vec3(0.0);
+    if (emissionStrength > 0.0) {
         vec4 glow = texture(u_emission, texCoord);
-        finalColor += glow.rgb * glow.a * emissionStrength;
+        emitted = glow.rgb * glow.a * emissionStrength;
+        finalColor += emitted;
     }
-    frag_colour = vec4(finalColor, diffuseColour.a);
+    frag_colour = vec4(mix(finalColor, vec3(1.0), spriteEffects.y), diffuseColour.a * (1.0 - spriteEffects.x));
+    emission = vec4(emitted * (1.0 - spriteEffects.y), frag_colour.a);
 }
 

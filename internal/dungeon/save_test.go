@@ -1,4 +1,4 @@
-package main
+package dungeon
 
 import (
 	"encoding/json"
@@ -10,9 +10,9 @@ import (
 
 func TestSaveSlot(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "game", "save.json")
-	s := &testScene{name: "hall", inventory: map[string]bool{"figurine": true}}
-	s.p.health = &health{hp: 3}
-	s.dungeon = []*testScene{s}
+	s := &room{name: "hall", session: &session{inventory: map[string]bool{"figurine": true}}}
+	s.player.health = &health{hp: 3}
+	s.rooms = map[string]*room{s.name: s}
 	if err := s.load(path); !os.IsNotExist(err) {
 		t.Fatalf("missing save: %v", err)
 	}

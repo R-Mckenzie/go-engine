@@ -29,10 +29,10 @@ type Game struct {
 	scene               Scene
 	pending             Scene
 
-	watchShaders    bool
-	nextShaderCheck time.Time
-	frameTime       time.Duration
-	quit            bool
+	watchShaders  bool
+	nextEditCheck time.Time
+	frameTime     time.Duration
+	quit          bool
 }
 
 // Engine Systems
@@ -41,7 +41,6 @@ var Input *input
 var UI *ui
 
 var ScreenW, ScreenH float32
-var dispW, dispH float32
 
 // CreateGame opens a window with the given logical pixel size and reads assets
 // from the working directory. Call it on the main thread.
@@ -86,7 +85,6 @@ func CreateGameFS(width, height float32, files fs.FS) *Game {
 		skin:  skin,
 	}
 
-	dispW, dispH = win.getFramebuffer()
 	ScreenW, ScreenH = width, height
 
 	return &Game{
@@ -109,15 +107,45 @@ func (g *Game) FrameTime() time.Duration { return g.frameTime }
 
 // Run processes updates and draws until Escape, window close or [Game.Quit].
 // It releases scene and GPU resources before returning.
-func (g *Game) Run() { g.run(nil) }
+func (g *Game) Run() {
+	if err := g.RunE(); err != nil {
+		log.Print(err)
+	}
+}
 
-func (g *Game) run(profile *frameProfile) {
+// RunE runs the game like Run and returns scene setup errors after cleanup.
+func (g *Game) RunE() error { return g.run(nil) }
+
+func (g *Game) shutdown() {
 	defer runtime.UnlockOSThread()
 	defer g.window.Terminate()
 	defer releaseGPU()
 	defer g.Assets.Unload()
-	defer g.exitScene()
-	g.applyScene()
+	g.exitScene()
+}
+
+func (g *Game) tick() error {
+	g.scene.Update(targetDelta)
+	Input.endTick()
+	if g.quit {
+		return nil
+	}
+	return g.applyScene()
+}
+
+// draw submits and renders one frame before presentation or readback.
+func (g *Game) draw(display displayRect) int {
+	Input.beginFrame()
+	g.scene.Draw()
+	Input.endFrame()
+	return Renderer.render(display)
+}
+
+func (g *Game) run(profile *frameProfile) error {
+	defer g.shutdown()
+	if err := g.applyScene(); err != nil {
+		return err
+	}
 	prev := time.Now()
 	var lastDraw time.Time
 	var acc time.Duration
@@ -125,7 +153,7 @@ func (g *Game) run(profile *frameProfile) {
 		g.window.pollEvents()
 		Input.pollGamepad()
 		if g.window.closed() || Input.KeyOnce(KeyEscape) {
-			return
+			return nil
 		}
 		now := time.Now()
 		n := steps(&acc, now.Sub(prev))
@@ -134,15 +162,12 @@ func (g *Game) run(profile *frameProfile) {
 			n = 1
 		}
 		for range n {
-			g.scene.Update(targetDelta)
-			Input.endTick()
-			if g.quit {
-				return
+			if err := g.tick(); err != nil || g.quit {
+				return err
 			}
-			g.applyScene()
 		}
-		dispW, dispH = g.window.getFramebuffer()
-		if dispW == 0 || dispH == 0 {
+		display := g.window.display()
+		if display.width <= 0 || display.height <= 0 {
 			time.Sleep(targetDelta)
 			continue
 		}
@@ -151,19 +176,19 @@ func (g *Game) run(profile *frameProfile) {
 			g.frameTime = drawStart.Sub(lastDraw)
 		}
 		lastDraw = drawStart
-		Input.beginFrame()
-		g.reloadShaders(drawStart)
-		g.scene.Draw()
-		Input.endFrame()
-		calls := Renderer.render()
+		g.pollEdits(drawStart)
+		calls := g.draw(display)
 		g.window.redraw()
 		if profile != nil && profile.record(calls) {
-			return
+			return nil
 		}
 		if !g.quit {
-			g.applyScene()
+			if err := g.applyScene(); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
 // SetScene requests a switch before the next update or draw. The last
@@ -186,9 +211,9 @@ func (g *Game) exitScene() {
 	g.scene = nil
 }
 
-func (g *Game) applyScene() {
+func (g *Game) applyScene() error {
 	if g.pending == nil {
-		return
+		return nil
 	}
 	next := g.pending
 	g.pending = nil
@@ -197,9 +222,15 @@ func (g *Game) applyScene() {
 	Input.beginFrame()
 	Input.endTick()
 	Input.endFrame()
-	if s, ok := next.(interface{ Enter() }); ok {
+	if s, ok := next.(interface{ enter(*Assets) error }); ok {
+		if err := s.enter(g.SceneAssets); err != nil {
+			g.exitScene()
+			return err
+		}
+	} else if s, ok := next.(interface{ Enter() }); ok {
 		s.Enter()
 	}
+	return nil
 }
 
 func (g *Game) Quit() {

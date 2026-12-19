@@ -3,9 +3,12 @@ package engine
 import (
 	"log"
 	"time"
+
+	"github.com/go-gl/mathgl/mgl32"
 )
 
 type Sprite struct {
+	effects mgl32.Vec2
 	Transform
 	Width  float32
 	Height float32
@@ -52,7 +55,7 @@ func (s Sprite) appendItems(items []renderItem, bounds viewport) []renderItem {
 		return items
 	}
 	ri := renderItem{
-		model:    model,
+		model: model, effects: s.effects,
 		emission: s.emission, strength: s.strength,
 		sprite: true, width: s.Width, height: s.Height, uv: s.texture.texCoords,
 		transform: s.Transform, image: s.texture.image,

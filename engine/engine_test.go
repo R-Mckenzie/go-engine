@@ -144,3 +144,24 @@ func TestTextFieldCapturesKeyboard(t *testing.T) {
 		t.Fatal("missing field retained focus")
 	}
 }
+
+func TestWaveMotion(t *testing.T) {
+	const step = 150 * time.Millisecond
+	m := Tilemap{width: 2, height: 1, tileSize: 64, animatedLayers: [][]int{{0, 0}}, textures: make([]Texture, 1), animatedTiles: map[int]*tileAnimation{0: waveAnimation(0, step, 2)}}
+	start, _ := m.vertices(true)
+	if start[20]-start[0] == 64 {
+		t.Fatal("adjacent waves have identical phase")
+	}
+	m.Update(step)
+	next, _ := m.vertices(true)
+	if next[0]-start[0] != 2 || !m.changed {
+		t.Fatal("expected one scaled pixel of motion")
+	}
+	m.Update(time.Duration(len(waveOffsets)-1) * step)
+	end, _ := m.vertices(true)
+	for i := range start {
+		if end[i] != start[i] {
+			t.Fatal("wave did not loop")
+		}
+	}
+}

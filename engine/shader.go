@@ -7,7 +7,6 @@ import (
 	"log"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
 	"github.com/go-gl/mathgl/mgl32"
@@ -81,7 +80,7 @@ func NewShaderFromString(vertexSrc, fragmentSrc string) Shader {
 		panic(err)
 	}
 	s := Shader{&program{id, make(map[string]int32)}}
-	gpuCleanup = append(gpuCleanup, func() { gl.DeleteProgram(s.id) })
+	trackGPUCleanup(func() { gl.DeleteProgram(s.id) })
 	return s
 }
 
@@ -129,11 +128,7 @@ func (g *Game) WatchShaders() {
 	g.watchShaders = true
 }
 
-func (g *Game) reloadShaders(now time.Time) {
-	if !g.watchShaders || now.Before(g.nextShaderCheck) {
-		return
-	}
-	g.nextShaderCheck = now.Add(500 * time.Millisecond)
+func reloadShaders() {
 	for i := range watchedShaders {
 		w := &watchedShaders[i]
 		v, f, err := w.read(os.ReadFile)
@@ -216,13 +211,11 @@ func (s Shader) SetMatrix(name string, value mgl32.Mat4) {
 }
 
 func (s *Shader) UniformLoc(name string) int32 {
-	n := gl.Str(name + "\x00") // OpgenGL requires null termination character
 	loc, ok := s.uniforms[name]
 	if !ok {
-		loc = gl.GetUniformLocation(s.id, n)
+		loc = gl.GetUniformLocation(s.id, gl.Str(name+"\x00"))
 		s.uniforms[name] = loc
 	}
-
 	return loc
 }
 

@@ -1,4 +1,4 @@
-package main
+package dungeon
 
 import (
 	"time"
@@ -25,7 +25,7 @@ type health struct {
 }
 
 type guard struct {
-	player *Player
+	player *player
 	spawn  engine.MapObject
 	sprite engine.Sprite
 	body   engine.KinematicBody

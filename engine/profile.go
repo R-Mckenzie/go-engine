@@ -24,7 +24,9 @@ func (g *Game) RunFrameProfile() {
 // RunFrameProfileWithCulling allows a comparison with the same camera matrix.
 func (g *Game) RunFrameProfileWithCulling(enabled bool) {
 	Renderer.(*renderer).disableCulling = !enabled
-	g.run(&frameProfile{warmup: 30, times: make([]time.Duration, 0, 120)})
+	if err := g.run(&frameProfile{warmup: 30, times: make([]time.Duration, 0, 120)}); err != nil {
+		log.Print(err)
+	}
 }
 
 func (p *frameProfile) record(calls int) bool {

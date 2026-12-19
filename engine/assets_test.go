@@ -77,6 +77,7 @@ func TestAssetGPU(t *testing.T) {
 	if err := gl.Init(); err != nil {
 		t.Fatal(err)
 	}
+	checkTextureReload(t)
 	files := os.DirFS("../res")
 	shared, room := NewAssets(files), NewAssets(files)
 	defer shared.Unload()

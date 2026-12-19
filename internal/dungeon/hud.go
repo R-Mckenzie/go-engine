@@ -1,4 +1,4 @@
-package main
+package dungeon
 
 import (
 	"maps"
@@ -28,14 +28,17 @@ func frame(x, y, w, h float32) {
 	rect(x+5, y+3, w-10, 2, slate)
 }
 
-func modal(w, h float32) {
+func modal(w, h float32) engine.UIRect {
 	engine.UI.Rect(0, 0, width, height, mgl32.Vec4{.04, .03, .11, .68})
-	frame((width-w)/2, (height-h)/2, w, h)
+	screen := engine.UIRect{W: width, H: height}
+	box := screen.Anchor(engine.Center, w, h, 0, 0)
+	frame(box.X, box.Y, w, h)
+	return box
 }
 
-func (s *testScene) drawHUD(view engine.Camera2D) {
+func (s *room) drawHUD(view engine.Camera2D) {
 	ui := engine.UI
-	if s.won() || s.p.health.hp == 0 {
+	if s.won() || s.player.health.hp == 0 {
 		title, hint, tint := "DEFEATED", "R   Retry room", coral
 		if s.won() {
 			title, hint, tint = "VICTORY", "R   New game", gold
@@ -50,11 +53,11 @@ func (s *testScene) drawHUD(view engine.Camera2D) {
 		door.prompt(view)
 	}
 	y := float32(16)
-	if showDebug {
+	if s.showDebug {
 		y = 48
 	}
 	frame(16, y, 180, 46)
-	drawHearts(s.p.health.hp, y+12)
+	drawHearts(s.player.health.hp, y+12)
 	frame(746, 16, 198, 46)
 	ui.CenterLabel("I", 768, 39, 22, mint)
 	ui.CenterLabel("Bag", 800, 39, 22, ivory)
@@ -71,7 +74,7 @@ func (s *testScene) drawHUD(view engine.Camera2D) {
 		ui.CenterLabel(name, 480, 40, 24, ink)
 		ui.CenterLabel(name, 480, 38, 24, ivory)
 	}
-	if invOpen {
+	if s.inventoryOpen {
 		items := slices.Sorted(maps.Keys(s.inventory))
 		frame(724, 72, 220, 86+float32(max(0, len(items)-1))*28)
 		ui.Label("INVENTORY", 742, 84, 22, gold)

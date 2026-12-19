@@ -1,4 +1,4 @@
-package main
+package dungeon
 
 import (
 	"fmt"
@@ -9,10 +9,17 @@ import (
 	"github.com/lafriks/go-tiled"
 )
 
-// checkAssets exercises the packaged filesystem without opening a window or audio device.
-func checkAssets() error {
-	for _, name := range []string{"test", "vault", "crypt", "sanctum"} {
-		m, err := tiled.LoadFile("res/"+name+".tmx", tiled.WithFileSystem(gameFiles))
+var roomMaps = map[string]string{
+	"hall":    "res/test.tmx",
+	"vault":   "res/vault.tmx",
+	"crypt":   "res/crypt.tmx",
+	"sanctum": "res/sanctum.tmx",
+}
+
+// CheckAssets validates the packaged files without opening a window or audio device.
+func CheckAssets(files fs.FS) error {
+	for name, file := range roomMaps {
+		m, err := tiled.LoadFile(file, tiled.WithFileSystem(files))
 		if err != nil {
 			return fmt.Errorf("%s: %w", name, err)
 		}
@@ -20,11 +27,11 @@ func checkAssets() error {
 			return fmt.Errorf("%s: missing atlas tileset", name)
 		}
 	}
-	return fs.WalkDir(gameFiles, ".", func(name string, d fs.DirEntry, err error) error {
+	return fs.WalkDir(files, ".", func(name string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() {
 			return err
 		}
-		f, err := gameFiles.Open(name)
+		f, err := files.Open(name)
 		if err != nil {
 			return err
 		}

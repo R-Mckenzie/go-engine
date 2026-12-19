@@ -12,20 +12,24 @@ import (
 // Assets caches files by path for one lifetime. Use on the game thread.
 // Images, textures, fonts and sounds are valid only until Unload.
 type Assets struct {
-	files  fs.FS
-	images map[string]Image
-	fonts  map[string]*Font
-	sounds map[string]*Sound
-	music  map[string]*Sound
+	files       fs.FS
+	edits       fs.FS
+	watches     []assetWatch
+	images      map[string]Image
+	missingMaps map[string]bool
+	fonts       map[string]*Font
+	sounds      map[string]*Sound
+	music       map[string]*Sound
 }
 
 func NewAssets(files fs.FS) *Assets {
 	return &Assets{
-		files:  files,
-		images: make(map[string]Image),
-		fonts:  make(map[string]*Font),
-		sounds: make(map[string]*Sound),
-		music:  make(map[string]*Sound),
+		files:       files,
+		images:      make(map[string]Image),
+		missingMaps: make(map[string]bool),
+		fonts:       make(map[string]*Font),
+		sounds:      make(map[string]*Sound),
+		music:       make(map[string]*Sound),
 	}
 }
 
@@ -47,7 +51,16 @@ func cached[T any](cache map[string]T, files fs.FS, name string, decode func([]b
 }
 
 func (a *Assets) Image(name string) (Image, error) {
-	return cached(a.images, a.files, name, decodeImage)
+	if a.edits == nil {
+		return cached(a.images, a.files, name, decodeImage)
+	}
+	return cached(a.images, a.files, name, func(data []byte) (Image, error) {
+		img, err := decodeImage(data)
+		if err == nil {
+			a.watch(name, data, img.replacePixels)
+		}
+		return img, err
+	})
 }
 
 // Texture shares its GPU allocation with Image for the same path.
@@ -101,8 +114,10 @@ func (a *Assets) Unload() {
 	for _, track := range a.music {
 		track.release()
 	}
+	a.watches = nil
 	clear(a.music)
 	clear(a.images)
+	clear(a.missingMaps)
 	clear(a.fonts)
 	clear(a.sounds)
 }

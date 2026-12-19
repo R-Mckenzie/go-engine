@@ -60,10 +60,12 @@ func TestDebugGPU(t *testing.T) {
 		UI.Begin()
 		overlay.Draw(camera, &world, nil, 16*time.Millisecond)
 		UI.End()
-		Renderer.render()
+		Renderer.render(game.window.display())
 	}
 	sample := func(x, y float32) [4]byte {
 		var pixel [4]byte
+		display := game.window.display()
+		dispW, dispH := float32(display.fbWidth), float32(display.fbHeight)
 		gl.ReadPixels(int32(x*dispW/ScreenW), int32((ScreenH-y)*dispH/ScreenH), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(&pixel[0]))
 		return pixel
 	}

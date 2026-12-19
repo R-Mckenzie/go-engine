@@ -1,0 +1,8 @@
+{
+  "idle": {"image": "res/idle.png", "frameWidth": 24, "frameHeight": 24, "fps": 3},
+  "run": {"image": "res/run.png", "frameWidth": 24, "frameHeight": 24, "fps": 9},
+  "speed": 100,
+  "colliderWidth": 12,
+  "colliderHeight": 6,
+  "footOffset": 7
+}

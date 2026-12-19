@@ -7,9 +7,8 @@ import (
 )
 
 type window struct {
-	win    *glfw.Window
-	Width  int
-	Height int
+	win            *glfw.Window
+	integerScaling bool
 
 	// These are to fix incorrect rendering on macOS
 	windowMoved bool
@@ -37,32 +36,15 @@ func createWindow(width, height int) *window {
 
 	gameWindow := &window{
 		win:         win,
-		Width:       width,
-		Height:      height,
 		windowMoved: false,
 		moveDir:     1,
 	}
-
-	win.SetSizeCallback(func(win *glfw.Window, width, height int) {
-		gameWindow.Width = width
-		gameWindow.Height = height
-	})
 
 	win.MakeContextCurrent()
 	glfw.SwapInterval(1)
 
 	log.Println("Created window")
 	return gameWindow
-}
-
-func (w *window) getSize() (float32, float32) {
-	width, height := w.win.GetSize()
-	return float32(width), float32(height)
-}
-
-func (w *window) getFramebuffer() (float32, float32) {
-	width, height := w.win.GetFramebufferSize()
-	return float32(width), float32(height)
 }
 
 func (w *window) setTitle(title string) {

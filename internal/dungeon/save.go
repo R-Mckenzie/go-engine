@@ -1,4 +1,4 @@
-package main
+package dungeon
 
 import (
 	"encoding/json"
@@ -24,12 +24,12 @@ type saveGame struct {
 	Enemies   map[string]map[uint32]enemySave
 }
 
-func (s *testScene) canSave() bool { return !s.won() && s.p.health.hp > 0 }
+func (s *room) canSave() bool { return !s.won() && s.player.health.hp > 0 }
 
-func (s *testScene) snapshot() saveGame {
-	x, y := s.p.body.Bounds.Center()
-	data := saveGame{Version: 1, Room: s.name, X: x, Y: y, HP: s.p.health.hp, Left: s.p.left, Cooldown: max(0, s.p.health.cooldown), Inventory: maps.Clone(s.inventory), Enemies: make(map[string]map[uint32]enemySave)}
-	for _, room := range s.dungeon {
+func (s *room) snapshot() saveGame {
+	x, y := s.player.body.Bounds.Center()
+	data := saveGame{Version: 1, Room: s.name, X: x, Y: y, HP: s.player.health.hp, Left: s.player.left, Cooldown: max(0, s.player.health.cooldown), Inventory: maps.Clone(s.inventory), Enemies: make(map[string]map[uint32]enemySave)}
+	for _, room := range s.rooms {
 		enemies := make(map[uint32]enemySave)
 		for _, e := range room.entities {
 			if g, ok := e.(*guard); ok {
@@ -76,7 +76,7 @@ func writeJSON(path string, data any) error {
 	return os.Rename(f.Name(), path)
 }
 
-func (s *testScene) saveSlot() {
+func (s *room) saveSlot() {
 	path, err := savePath()
 	if err == nil {
 		err = writeSave(path, s.snapshot())
@@ -89,7 +89,7 @@ func (s *testScene) saveSlot() {
 	s.notice = "Game saved"
 }
 
-func (s *testScene) loadSlot() {
+func (s *room) loadSlot() {
 	path, err := savePath()
 	if err == nil {
 		err = s.load(path)
@@ -103,7 +103,7 @@ func (s *testScene) loadSlot() {
 	}
 }
 
-func (s *testScene) load(path string) error {
+func (s *room) load(path string) error {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return err
@@ -118,8 +118,8 @@ func (s *testScene) load(path string) error {
 	}
 	clear(s.inventory)
 	maps.Copy(s.inventory, data.Inventory)
-	*s.p.health = health{hp: data.HP, cooldown: data.Cooldown}
-	for _, room := range s.dungeon {
+	*s.player.health = health{hp: data.HP, cooldown: data.Cooldown}
+	for _, room := range s.rooms {
 		for _, e := range room.entities {
 			if g, ok := e.(*guard); ok {
 				state := data.Enemies[room.name][g.spawn.ID]
@@ -129,23 +129,20 @@ func (s *testScene) load(path string) error {
 			}
 		}
 	}
-	invOpen = false
+	s.inventoryOpen = false
 	target.resume = &data
-	s.game.SetScene(s.rooms[data.Room])
+	s.switchTo(target)
 	return nil
 }
 
-func (s *testScene) validateSave(data saveGame) (*testScene, error) {
+func (s *room) validateSave(data saveGame) (*room, error) {
 	invalid := errors.New("incompatible dungeon save")
-	if data.Version != 1 || data.HP < 1 || data.HP > maxHP || data.Cooldown < 0 || data.Cooldown > time.Second || data.Inventory == nil || len(data.Enemies) != len(s.dungeon) {
+	if data.Version != 1 || data.HP < 1 || data.HP > maxHP || data.Cooldown < 0 || data.Cooldown > time.Second || data.Inventory == nil || len(data.Enemies) != len(s.rooms) {
 		return nil, invalid
 	}
-	var target *testScene
+	target := s.rooms[data.Room]
 	items := map[string]bool{}
-	for _, room := range s.dungeon {
-		if room.name == data.Room {
-			target = room
-		}
+	for _, room := range s.rooms {
 		enemies := data.Enemies[room.name]
 		if enemies == nil {
 			return nil, invalid
@@ -172,7 +169,7 @@ func (s *testScene) validateSave(data saveGame) (*testScene, error) {
 			return nil, invalid
 		}
 	}
-	if target == nil || engine.CollidesMapCollider(target.tileMap, target.p.body.Bounds.SetPos(data.X, data.Y)) {
+	if target == nil || engine.CollidesMapCollider(target.tileMap, target.player.body.Bounds.SetPos(data.X, data.Y)) {
 		return nil, invalid
 	}
 	return target, nil

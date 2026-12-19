@@ -1,10 +1,12 @@
-package main
+package dungeon
 
 import (
 	"os"
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/R-Mckenzie/go-engine/engine"
 )
 
 func TestSettings(t *testing.T) {
@@ -73,5 +75,38 @@ func TestConfigLocations(t *testing.T) {
 	after, err := os.ReadFile(slot)
 	if err != nil || string(before) != string(after) {
 		t.Fatal("settings changed save")
+	}
+}
+
+func TestPauseRows(t *testing.T) {
+	screen := engine.UIRect{W: width, H: height}
+	rows := pauseRows(screen.Anchor(engine.Center, 440, 584, 0, 0))
+	for i := range menuCount {
+		got := rows.Row(i, menuRowHeight, menuGap)
+		want := engine.UIRect{X: 288, Y: float32(150 + i*49), W: 384, H: 44}
+		if got != want {
+			t.Errorf("row %d got %+v want %+v", i, got, want)
+		}
+	}
+}
+
+func TestPauseNavigation(t *testing.T) {
+	var s room
+	s.player.health = &health{}
+	for _, tc := range []struct{ from, step, want int }{
+		{menuResume, -1, menuQuit}, {menuQuit, 1, menuResume},
+		{menuResume, 1, menuLoad}, {menuLoad, -1, menuResume},
+	} {
+		s.menuRow = tc.from
+		s.moveMenu(tc.step)
+		if s.menuRow != tc.want {
+			t.Errorf("%+v landed on %d", tc, s.menuRow)
+		}
+	}
+	s.player.health.hp = 1
+	s.menuRow = menuResume
+	s.moveMenu(1)
+	if s.menuRow != menuSave {
+		t.Fatal("skipped enabled Save")
 	}
 }
