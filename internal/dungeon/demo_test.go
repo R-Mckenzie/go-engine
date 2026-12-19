@@ -149,7 +149,7 @@ func (d *demoCheck) Update(dt time.Duration) {
 			d.t.Fatal("paused simulation changed")
 		}
 		if d.roomFrames >= 2 {
-			d.paused = false
+			d.selectMenu(menuResume)
 		}
 		return
 	}

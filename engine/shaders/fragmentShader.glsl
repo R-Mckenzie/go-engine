@@ -13,6 +13,8 @@ uniform sampler2D u_texture;   //diffuse map
 uniform sampler2D u_normals;   //normal map
 
 uniform bool useNormals;
+uniform bool mirrorNormal;
+uniform int lightCount;
 uniform sampler2D u_emission;
 uniform float emissionStrength;
 uniform vec2 spriteEffects; // transparency, white flash
@@ -36,18 +38,21 @@ void main() {
 		normalMap = vec3(0.5, 0.5, 1.0);
 	}
 
-	vec3 N = normalize(normalMap * 2.0 - 1.0);
+	vec3 n = normalMap * 2.0 - 1.0;
+    vec3 N = dot(n, n) > 0.0 ? normalize(n) : vec3(0.0, 0.0, 1.0);
+    if (useNormals && mirrorNormal) N.x = -N.x;
 
     vec3 diffuse = vec3(0.0);
 	//pre-multiply ambient color with intensity
 
-	for (int i = 0; i < MAX_LIGHTS; i++) {
+	for (int i = 0; i < lightCount; i++) {
 		if (lightColour[i].a != 0) {
 			// World Y points down, while normal maps use positive Y up.
 			vec3 lightDir = vec3((lightPos[i].xy - worldPos) * vec2(1.0, -1.0), lightPos[i].z);
 
 			float radius = lightPos[i].w;
 			if (radius > 0.0) {
+				if (lightDir.z <= 0.0 || radius * radius == 0.0) continue;
 				float q = dot(lightDir.xy, lightDir.xy) / (radius * radius);
 				if (q >= 4.0) continue;
 				// At one radius q=1 and gain=0.1. Fade out by two radii.
@@ -62,14 +67,17 @@ void main() {
 			float D = length(lightDir);
 
 			//normalize our vectors
-			vec3 L = normalize(lightDir);
+			if (D <= 0.0) continue;
+			vec3 L = lightDir / D;
 			
 			//Pre-multiply light color with intensity
 			//Then perform "N dot L" to determine our diffuse term
 
 			vec3 reducedFalloff = falloff[i] / 1000;
 			//calculate attenuation
-			float attenuation = 1.0 / (reducedFalloff.x + (reducedFalloff.y * D) + (reducedFalloff.z * D * D));
+			float denominator = dot(reducedFalloff, vec3(1.0, D, D*D));
+			if (denominator <= 0.0) continue;
+			float attenuation = 1.0 / denominator;
 			
 			//the calculation which brings it all together
 			diffuse += attenuation * (lightColour[i].rgb * lightColour[i].a) * max(dot(N, L), 0.0);
@@ -79,7 +87,7 @@ void main() {
     //pre-multiply ambient color with intensity
 	vec3 ambient = ambientLight.rgb * ambientLight.a;
 	//the calculation which brings it all together
-	vec3 intensity = min(vec3(1.0), ambient + diffuse); // don't remember if min is critical, but I think it might be to avoid shifting the hue when multiple lights add up to something very bright.
+	vec3 intensity = min(vec3(1.0), ambient + diffuse); // Cap reflected light before adding HDR emission.
 	vec3 finalColor = diffuseColour.rgb * intensity;
 	vec3 emitted = vec3(0.0);
     if (emissionStrength > 0.0) {

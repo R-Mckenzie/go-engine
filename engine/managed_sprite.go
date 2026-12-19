@@ -14,7 +14,12 @@ type ManagedSprite struct {
 	handle                   *EntityHandle
 	position                 mgl32.Vec2
 	Scale, Layer, SortOffset float32
-	FlipX                    bool // Mirror the selected frame around its centre.
+	Rotation                 float32 // Clockwise rotation in radians around the centre.
+	FlipX                    bool    // Mirror the selected frame around its centre.
+	Hidden                   bool    // Skip drawing while keeping position and updates active.
+	SparkColour              Color   // Colour for Burst/Emit sparks. Zero defaults to gold.
+	customEmission           bool
+	emissionStrength         float32
 	animation                Animation
 	revision                 uint64
 
@@ -66,11 +71,43 @@ func (s *Scene2D) spawnSprite(sprite Sprite) *ManagedSprite {
 	return m
 }
 
+func (m *ManagedSprite) managedSprite() *ManagedSprite { return m }
+
 // At sets the centre in world pixels.
-func (m *ManagedSprite) At(x, y float32) { m.position = mgl32.Vec2{x, y} }
+func (m *ManagedSprite) At(x, y float32) *ManagedSprite {
+	m.position = mgl32.Vec2{x, y}
+	return m
+}
 
 // Position returns the world-space centre.
 func (m *ManagedSprite) Position() mgl32.Vec2 { return m.position }
+
+// Size returns the current scaled width and height in world pixels.
+func (m *ManagedSprite) Size() Vec2 {
+	return Vec2{m.sprite.Width * m.Scale, m.sprite.Height * m.Scale}
+}
+
+// SetEmissionStrength overrides the glow strength when an emission map is present.
+// Nonpositive or non-finite values disable emission. Survives [ManagedSprite.SetClip].
+func (m *ManagedSprite) SetEmissionStrength(strength float32) *ManagedSprite {
+	if !finite(strength) || strength < 0 {
+		strength = 0
+	}
+	m.customEmission = true
+	m.emissionStrength = strength
+	return m
+}
+
+// EmissionStrength reports the active emission strength, or 0 without an emission map.
+func (m *ManagedSprite) EmissionStrength() float32 {
+	if m.sprite.emission.id == 0 {
+		return 0
+	}
+	if m.customEmission {
+		return m.emissionStrength
+	}
+	return m.sprite.strength
+}
 
 // Remove unregisters the sprite. Shared textures remain valid until scene exit.
 func (m *ManagedSprite) Remove() {
@@ -87,14 +124,20 @@ func (m *ManagedSprite) clearPlayback() {
 }
 
 func (m *ManagedSprite) Draw() {
+	if m.Hidden {
+		return
+	}
 	s := m.sprite
+	if m.customEmission && s.emission.id != 0 {
+		s.strength = m.emissionStrength
+	}
 	s.effects = mgl32.Vec2{m.transparency.Value(), m.flash.Value()}
 	if m.FlipX {
 		uv := &s.texture.texCoords
 		uv[0], uv[1] = uv[1], uv[0]
 	}
 	s.Pos = mgl32.Vec3{m.position.X(), m.position.Y(), m.Layer}
-	// Transform.Scale also scales translation. Resize the local quad instead.
+	s.Rot[2] = m.Rotation
 	s.Width *= m.Scale
 	s.Height *= m.Scale
 	s.SortOffset = m.SortOffset

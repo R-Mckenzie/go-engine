@@ -2,7 +2,7 @@ package engine
 
 import (
 	"os"
-	"runtime"
+
 	"testing"
 	"time"
 
@@ -46,10 +46,7 @@ func TestDebugGPU(t *testing.T) {
 		t.Skip("requires OpenGL")
 	}
 	game := CreateGameFS(400, 200, os.DirFS(".."))
-	defer runtime.UnlockOSThread()
-	defer game.window.Terminate()
-	defer releaseGPU()
-	defer game.Assets.Unload()
+	defer game.Close()
 	var world World
 	h := world.Spawn(&debugEntity{})
 	camera := NewCamera2D(10, 20)

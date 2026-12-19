@@ -8,6 +8,7 @@ import (
 
 // SetIntegerScaling centers the logical screen at the largest whole-number
 // scale that fits the framebuffer, with black bars and nearest filtering.
+// Call on an open game with positive logical dimensions.
 // Smaller framebuffers use fractional fit. Disable to stretch to fill (default).
 func (g *Game) SetIntegerScaling(enabled bool) {
 	g.window.integerScaling = enabled

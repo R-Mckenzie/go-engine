@@ -11,8 +11,8 @@ import (
 // RunSnapshot renders one fixed tick without polling hardware input, then
 // shuts down like RunE. The opaque image includes UI at framebuffer resolution.
 func (g *Game) RunSnapshot() (*image.RGBA, error) {
-	defer g.shutdown()
-	if err := g.applyScene(); err != nil {
+	defer g.Close()
+	if err := g.startScene(); err != nil {
 		return nil, err
 	}
 	if !g.quit {
@@ -29,10 +29,13 @@ func (g *Game) RunSnapshot() (*image.RGBA, error) {
 		return nil, fmt.Errorf("snapshot: empty framebuffer")
 	}
 	g.draw(display)
+	if err := gl.GetError(); err != gl.NO_ERROR {
+		return nil, fmt.Errorf("snapshot: render error %#x", err)
+	}
 	img := image.NewRGBA(image.Rect(0, 0, w, h))
 	gl.ReadPixels(0, 0, int32(w), int32(h), gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(&img.Pix[0]))
 	if err := gl.GetError(); err != gl.NO_ERROR {
-		return nil, fmt.Errorf("snapshot: OpenGL error %#x", err)
+		return nil, fmt.Errorf("snapshot: ReadPixels error %#x", err)
 	}
 	// OpenGL starts at the bottom left. Window compositing ignores alpha.
 	row := make([]byte, img.Stride)

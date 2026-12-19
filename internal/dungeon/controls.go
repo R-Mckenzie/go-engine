@@ -22,7 +22,6 @@ func bindControls() {
 	engine.Input.Bind("inventory", engine.KeyI, engine.PadY)
 	engine.Input.Bind("toggleShader", engine.KeyC)
 	engine.Input.Bind("interact", engine.KeyE, engine.PadA)
-	engine.Input.Bind("clickDoor", engine.MouseLeft)
 	engine.Input.Bind("confirm", engine.KeyEnter, engine.PadA)
 	engine.Input.Bind("cancel", engine.PadB)
 	engine.Input.Bind("debug", engine.KeyF3)

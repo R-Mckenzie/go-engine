@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"math"
 	"time"
 
@@ -17,7 +16,7 @@ type lightingScene struct {
 func newLighting(game *engine.Game) engine.Scene {
 	floor, err := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "res/atlas_n.png", 1)
 	if err != nil {
-		log.Fatal(err)
+		panic(err)
 	}
 	return &lightingScene{floor: floor}
 }

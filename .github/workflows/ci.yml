@@ -32,7 +32,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y pkg-config libgl1-mesa-dev libgl1-mesa-dri libasound2-dev \
+          sudo apt-get install -y pkg-config libgl1-mesa-dev libgl1-mesa-dri libasound2-dev alsa-utils \
             libx11-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev libxxf86vm-dev xvfb xauth
       - run: go mod verify
       - run: go vet ./...
@@ -46,7 +46,10 @@ jobs:
           LIBGL_ALWAYS_SOFTWARE: '1'
         run: |
           set -eo pipefail
-          for scene in lighting maps animation; do
+          echo 'pcm.!default { type null }' > "$HOME/.asoundrc"
+          aplay -q -D default res/fire.wav
+          GO_ENGINE_DEMO=1 xvfb-run -a go test -p 1 -count=1 ./...
+          for scene in lighting maps animation emission showcase combat; do
             xvfb-run -a timeout 120s go run ./examples -profile "$scene" 2>&1 | tee "$RUNNER_TEMP/$scene.log"
             grep -F '120 frames |' "$RUNNER_TEMP/$scene.log"
           done

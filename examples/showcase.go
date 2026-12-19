@@ -4,7 +4,7 @@ import (
 	"time"
 
 	"github.com/R-Mckenzie/go-engine/engine"
-	"github.com/R-Mckenzie/go-engine/internal/lightinspect"
+	"github.com/R-Mckenzie/go-engine/engine/lightinspect"
 )
 
 func showcase(s *engine.Scene2D, inspect bool) error {
@@ -22,19 +22,13 @@ func showcase(s *engine.Scene2D, inspect bool) error {
 	hero.At(start.X, start.Y)
 	s.Camera.SetZoom(2)
 	s.Camera.PixelSnap = true
-	s.Track(hero.Sprite, 90*time.Millisecond)
+	s.Track(hero, 90*time.Millisecond)
 
-	move := engine.MoveActions{Left: "left", Right: "right", Up: "up", Down: "down"}
-	engine.Input.Bind(move.Left, engine.KeyA, engine.KeyLeft, engine.PadLeft)
-	engine.Input.Bind(move.Right, engine.KeyD, engine.KeyRight, engine.PadRight)
-	engine.Input.Bind(move.Up, engine.KeyW, engine.KeyUp, engine.PadUp)
-	engine.Input.Bind(move.Down, engine.KeyS, engine.KeyDown, engine.PadDown)
+	move := engine.DefaultMoveActions()
 	s.OnUpdate = func(dt time.Duration) { hero.Walk(move.Direction(), dt) }
 
 	s.Environment = engine.Dusk()
-	lamp := s.Light(engine.Lantern())
-	lamp.AttachTo(hero.Sprite)
-	lamp.Offset(12, -8)
+	lamp := s.Light(engine.Lantern()).AttachTo(hero).Offset(12, -8)
 	if inspect {
 		lightinspect.Open(s, lamp)
 		return nil

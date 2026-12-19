@@ -38,3 +38,23 @@ func TestGamepadActions(t *testing.T) {
 		t.Fatal("keyboard release lost")
 	}
 }
+
+func TestRadialStick(t *testing.T) {
+	i := initInput()
+	var state glfw.GamepadState
+	state.Axes[glfw.AxisLeftX], state.Axes[glfw.AxisLeftY] = .49, .49
+	i.updateGamepad(&state)
+	if !i.KeyDown(PadRight) || !i.KeyDown(PadDown) {
+		t.Fatal("missed diagonal")
+	}
+	state.Axes[glfw.AxisLeftX], state.Axes[glfw.AxisLeftY] = .45, 0
+	i.updateGamepad(&state)
+	if !i.KeyDown(PadRight) || i.KeyDown(PadDown) {
+		t.Fatal("stick released early")
+	}
+	state.Axes[glfw.AxisLeftX] = .39
+	i.updateGamepad(&state)
+	if i.KeyDown(PadRight) {
+		t.Fatal("stick remained active inside deadzone")
+	}
+}

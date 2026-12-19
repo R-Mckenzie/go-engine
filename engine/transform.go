@@ -21,6 +21,5 @@ func GetMatrix(t Transform) mgl32.Mat4 {
 
 	rotationMat := mgl32.HomogRotate3DX(t.Rot[0]).Mul4(mgl32.HomogRotate3DY(t.Rot[1])).Mul4(mgl32.HomogRotate3DZ(t.Rot[2]))
 	translationMat := mgl32.Translate3D(t.Pos[0], t.Pos[1], t.Pos[2])
-	m := scaleMat.Mul4(translationMat).Mul4(rotationMat)
-	return m
+	return translationMat.Mul4(rotationMat).Mul4(scaleMat)
 }

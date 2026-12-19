@@ -5,10 +5,12 @@ import (
 	"io/fs"
 	"log"
 	"os"
+	"slices"
 	"time"
 )
 
 type assetWatch struct {
+	owner     *EntityHandle
 	name      string
 	last      [32]byte
 	readError string
@@ -40,18 +42,32 @@ func (g *Game) pollEdits(now time.Time) {
 	reloadShaders()
 }
 
-func (a *Assets) watch(name string, data []byte, apply func([]byte) error) {
+func (a *Assets) watch(name string, data []byte, apply func([]byte) error) *assetWatch {
 	w := assetWatch{name: name, apply: apply}
 	if data != nil {
 		w.last = sha256.Sum256(data)
 	}
 	a.watches = append(a.watches, w)
+	return &a.watches[len(a.watches)-1]
 }
 
 func (a *Assets) reloadAssets() {
+	a.watches = slices.DeleteFunc(a.watches, func(w assetWatch) bool { return w.owner != nil && w.owner.world == nil })
+	type edit struct {
+		data []byte
+		err  error
+		sum  [32]byte
+	}
+	reads := make(map[string]edit)
 	for i := range a.watches {
 		w := &a.watches[i]
-		data, err := fs.ReadFile(a.edits, w.name)
+		e, ok := reads[w.name]
+		if !ok {
+			e.data, e.err = fs.ReadFile(a.edits, w.name)
+			e.sum = sha256.Sum256(e.data)
+			reads[w.name] = e
+		}
+		data, err := e.data, e.err
 		if err != nil {
 			if w.readError != err.Error() {
 				log.Printf("Keeping previous %s: %v", w.name, err)
@@ -60,7 +76,7 @@ func (a *Assets) reloadAssets() {
 			continue
 		}
 		w.readError = ""
-		sum := sha256.Sum256(data)
+		sum := e.sum
 		if w.last == sum {
 			continue
 		}

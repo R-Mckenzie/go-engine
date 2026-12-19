@@ -1,6 +1,8 @@
 package dungeon
 
 import (
+	"errors"
+	"io/fs"
 	"log"
 	"time"
 
@@ -32,12 +34,24 @@ type room struct {
 func (s *room) Enter() {
 	for _, e := range s.entities {
 		if item, ok := e.(*pickup); ok && !item.inventory[item.name] {
-			norm := mustLoad(s.game.SceneAssets.Texture("res/figurine_n.png"))
-			item.sprite.SetNormal(&norm)
+			normal, err := s.game.SceneAssets.Texture(item.normalPath)
+			if err == nil {
+				item.sprite.SetNormal(&normal)
+			} else if !errors.Is(err, fs.ErrNotExist) {
+				panic(err)
+			}
 		}
 	}
 	s.shot = mustLoad(s.game.SceneAssets.Sound("res/shot.mp3"))
 	s.spawnEntities()
+	s.syncFire()
+}
+
+func (s *room) setPaused(paused bool) {
+	s.paused = paused
+	if !paused {
+		s.notice = ""
+	}
 	s.syncFire()
 }
 
@@ -49,7 +63,7 @@ func (s *room) syncFire() {
 		s.fire.PauseLoop()
 		return
 	}
-	if err := s.fire.Loop(-2); err != nil {
+	if err := s.fire.Loop(0.25); err != nil {
 		log.Print(err)
 	}
 }
@@ -129,6 +143,7 @@ func (s *room) retry() {
 	s.player.body.SetPos(s.spawn.X, s.spawn.Y)
 	s.player.move(mgl32.Vec2{})
 	s.player.swinging = false
+	s.player.strike = false
 	s.animator.Current = nil
 	for _, e := range s.entities {
 		if g, ok := e.(*guard); ok && g.hp > 0 {
@@ -141,16 +156,11 @@ func (s *room) retry() {
 func (s *room) Update(dt time.Duration) {
 	if engine.Input.ActionOnce("menu") {
 		s.menuRow = 0
-		s.paused = !s.paused
-		s.syncFire()
-		s.notice = ""
+		s.setPaused(!s.paused)
 		return
 	}
 	if s.paused {
 		s.updateMenu()
-		if !s.paused {
-			s.syncFire()
-		}
 		return
 	}
 	s.player.effects.update(dt)
@@ -197,7 +207,7 @@ func (s *room) Update(dt time.Duration) {
 
 func (s *room) updateAudio() {
 	if engine.Input.ActionOnce("playMusic") {
-		if err := s.music.Loop(-1); err != nil {
+		if err := s.music.Loop(0.5); err != nil {
 			log.Print(err)
 		}
 	}
@@ -208,7 +218,7 @@ func (s *room) updateAudio() {
 		s.music.StopLoop()
 	}
 	if s.player.strike {
-		if err := s.shot.Play(1); err != nil {
+		if err := s.shot.Play(2); err != nil {
 			log.Print(err)
 		}
 	}

@@ -45,7 +45,7 @@ Follow the [game loop](#one-trip-through-the-game-loop), compare
 | [res/](res/) and [shaders/](shaders/) | Game assets and custom shaders |
 | [examples/](examples/main.go) | Small scenes demonstrating individual engine features |
 | [starter/](starter/main.go) | Lantern Garden scene and standalone assets |
-| [internal/lightinspect/](internal/lightinspect/inspector.go) | Lighting panel shared by the starter and showcase |
+| [engine/lightinspect/](engine/lightinspect/inspector.go) | Optional lighting panel shared by the starter, showcase and external games |
 
 ## Startup and shutdown
 
@@ -434,7 +434,7 @@ validation or shader compilation leaves the previous version active.
 Changing image dimensions or referenced paths requires a restart. Rebuild
 embedded games to include edits in the binary.
 
-The [lighting inspector](internal/lightinspect/inspector.go) installs
+The [lighting inspector](engine/lightinspect/inspector.go) installs
 `OnInput` and `OnHUD` callbacks in the starter and showcase. It edits the
 live light and environment and prints Go setup code for reuse.
 

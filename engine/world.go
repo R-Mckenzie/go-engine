@@ -26,6 +26,9 @@ type EntityHandle struct {
 }
 
 func (w *World) Spawn(e Entity) *EntityHandle {
+	if e == nil {
+		panic("engine: cannot spawn nil entity")
+	}
 	h := &EntityHandle{world: w, entity: e}
 	w.entities = append(w.entities, h)
 	if !w.visiting {
@@ -36,6 +39,9 @@ func (w *World) Spawn(e Entity) *EntityHandle {
 
 // Remove is safe to call repeatedly, including on a pending spawn.
 func (h *EntityHandle) Remove() {
+	if h == nil {
+		return
+	}
 	w := h.world
 	if w == nil {
 		return

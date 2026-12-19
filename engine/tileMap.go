@@ -5,6 +5,7 @@ import (
 	"image"
 	"math"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
@@ -34,6 +35,10 @@ type Tilemap struct {
 const chunkSize = 16
 
 type tileChunk struct {
+	layer                      int
+	padding                    float32
+	vertices                   []float32
+	animations                 []*tileAnimation
 	cells                      image.Rectangle
 	staticMesh, animatedMesh   *mesh
 	staticCount, animatedCount int32
@@ -56,6 +61,7 @@ func waveAnimation(tile int, step time.Duration, scale float32) *tileAnimation {
 }
 
 type tileAnimation struct {
+	advanced  bool
 	waveScale float32
 	frames    []int
 	durations []time.Duration
@@ -65,16 +71,26 @@ type tileAnimation struct {
 
 // Update advances animated tiles using the frame durations from Tiled.
 func (t *Tilemap) Update(dt time.Duration) {
-	if t.closed {
+	if t.closed || dt <= 0 {
 		return
 	}
 	for _, a := range t.animatedTiles {
-		a.elapsed += dt
-		for a.elapsed >= a.durations[a.index] {
-			a.elapsed -= a.durations[a.index]
+		var cycle time.Duration
+		for _, d := range a.durations {
+			cycle += d
+		}
+		if cycle <= 0 {
+			continue
+		}
+		remaining := dt % cycle
+		for remaining >= a.durations[a.index]-a.elapsed {
+			remaining -= a.durations[a.index] - a.elapsed
+			a.elapsed = 0
 			a.index = (a.index + 1) % len(a.frames)
+			a.advanced = true
 			t.changed = true
 		}
+		a.elapsed += remaining
 	}
 }
 
@@ -87,7 +103,7 @@ func LoadTilemap(tmxPath, atlasPath, normalPath string, scale float32) (Tilemap,
 
 // LoadTilemap reads the map and its tilesets from the asset filesystem and shares cached atlas images.
 // An empty atlasPath uses the image relative to the TMX or TSX file.
-// Use a finite orthogonal map with square tiles and a single square atlas.
+// Use a finite orthogonal map with square tiles and a single rectangular atlas.
 // Pass an empty normalPath for flat lighting. Scale multiplies tile and object
 // coordinates. The Collision layer supplies walls and is excluded from drawing.
 // Call after graphics initialization. The returned map owns GPU geometry, which
@@ -107,6 +123,10 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 		return Tilemap{}, fmt.Errorf("load tilemap %q: %w", tmxPath, err)
 	}
 
+	objects, err := mapObjects(m, scale)
+	if err != nil {
+		return Tilemap{}, fmt.Errorf("load tilemap %q: %w", tmxPath, err)
+	}
 	if atlasPath == "" {
 		if set.Image == nil || set.Image.Source == "" {
 			return Tilemap{}, fmt.Errorf("load tilemap %q: tileset %q requires a single atlas image source", tmxPath, set.Name)
@@ -154,7 +174,7 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 			}
 			animatedTiles[int(t.ID)] = anim
 		} else if ms := t.Properties.GetInt("waveStepMS"); ms > 0 {
-			animatedTiles[int(t.ID)] = waveAnimation(int(t.ID), time.Duration(ms)*time.Millisecond, scale)
+			animatedTiles[int(t.ID)] = waveAnimation(int(t.ID), max(time.Millisecond, time.Duration(ms)*time.Millisecond), scale)
 		}
 	}
 
@@ -163,6 +183,9 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 	animated := [][]int{}
 	var collisionLayer []int = nil
 	for _, l := range m.Layers {
+		if !l.Visible && l.Name != "Collision" {
+			continue
+		}
 		layerTiles := make([]int, m.Width*m.Height)
 		animTiles := make([]int, m.Width*m.Height)
 
@@ -188,7 +211,7 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 	}
 
 	tileMap := Tilemap{
-		Objects:        mapObjects(m, scale),
+		Objects:        objects,
 		width:          m.Width,
 		height:         m.Height,
 		tileSize:       tileSize,
@@ -202,19 +225,31 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 		collision:      collisionLayer,
 		ownedImages:    ownedImages,
 	}
-	for y := 0; y < m.Height; y += chunkSize {
-		for x := 0; x < m.Width; x += chunkSize {
-			c := tileChunk{cells: image.Rect(x, y, min(x+chunkSize, m.Width), min(y+chunkSize, m.Height))}
-			v, i := tileMap.chunkVertices(false, c.cells)
-			if len(i) > 0 {
-				c.staticMesh, c.staticCount = genMesh(v, i)
-			}
-			v, i = tileMap.chunkVertices(true, c.cells)
-			if len(i) > 0 {
-				c.animatedMesh, c.animatedCount = genMesh(v, i)
-			}
-			if c.staticCount+c.animatedCount > 0 {
-				tileMap.chunks = append(tileMap.chunks, c)
+	// Keep all chunks of a layer together, including animated cells.
+	for layer := range static {
+		for y := 0; y < m.Height; y += chunkSize {
+			for x := 0; x < m.Width; x += chunkSize {
+				c := tileChunk{layer: layer, cells: image.Rect(x, y, min(x+chunkSize, m.Width), min(y+chunkSize, m.Height))}
+				v, i := tileMap.layerVertices(false, c.cells, static[layer:layer+1], nil, true)
+				if len(i) > 0 {
+					c.staticMesh, c.staticCount = genMesh(v, i)
+				}
+				v, i = tileMap.layerVertices(true, c.cells, animated[layer:layer+1], nil, true)
+				if len(i) > 0 {
+					c.animatedMesh, c.animatedCount = genMesh(v, i)
+					c.vertices = v
+					for row := c.cells.Min.Y; row < c.cells.Max.Y; row++ {
+						for col := c.cells.Min.X; col < c.cells.Max.X; col++ {
+							if a := animatedTiles[animated[layer][row*m.Width+col]]; a != nil && !slices.Contains(c.animations, a) {
+								c.animations = append(c.animations, a)
+								c.padding = max(c.padding, 3*a.waveScale)
+							}
+						}
+					}
+				}
+				if c.staticCount+c.animatedCount > 0 {
+					tileMap.chunks = append(tileMap.chunks, c)
+				}
 			}
 		}
 	}
@@ -257,7 +292,7 @@ func validateTilemap(m *tiled.Map, scale float32) (*tiled.Tileset, int, error) {
 	if set.TileWidth != m.TileWidth || set.TileHeight != m.TileHeight || set.Spacing != 0 || set.Margin != 0 {
 		return nil, 0, fmt.Errorf("tileset %q must use map tile size %dx%d with zero spacing and margin", set.Name, m.TileWidth, m.TileHeight)
 	}
-	if set.Columns <= 0 || set.TileCount <= 0 || set.Columns > int(^uint(0)>>1)/set.Columns || set.TileCount > set.Columns*set.Columns || uint64(set.TileCount) > uint64(^uint32(0)) {
+	if set.Columns <= 0 || set.TileCount <= 0 || uint64(set.TileCount) > uint64(^uint32(0)) {
 		return nil, 0, fmt.Errorf("tileset %q has invalid atlas dimensions: %d columns, %d tiles", set.Name, set.Columns, set.TileCount)
 	}
 	if set.Columns > maxInt/m.TileWidth {
@@ -311,7 +346,7 @@ func atlasToTextures(loadImage func(string) (Image, error), filepath string, til
 	if err != nil {
 		return nil, Image{}, fmt.Errorf("load atlas %q: %w", filepath, err)
 	}
-	rows := (tileCount + atlasWidth - 1) / atlasWidth
+	rows := (tileCount-1)/atlasWidth + 1
 	if image.width < float32(atlasWidth*tileSize) || image.height < float32(rows*tileSize) {
 		return nil, image, fmt.Errorf("atlas %q is %gx%g pixels; needs at least %dx%d for %d tiles of %d pixels", filepath, image.width, image.height, atlasWidth*tileSize, rows*tileSize, tileCount, tileSize)
 	}
@@ -380,9 +415,13 @@ func (t *Tilemap) appendItems(items []renderItem, bounds viewport) []renderItem 
 	}
 	for i := range t.chunks {
 		c := &t.chunks[i]
-		c.dirty = c.dirty || t.changed
+		if t.changed {
+			for _, a := range c.animations {
+				c.dirty = c.dirty || a.advanced
+			}
+		}
 		lo, hi := c.cells.Min.Mul(t.tileSize), c.cells.Max.Mul(t.tileSize)
-		if !bounds.intersects(float32(lo.X), float32(lo.Y), float32(hi.X), float32(hi.Y)) {
+		if !bounds.intersects(float32(lo.X)-c.padding, float32(lo.Y)-c.padding, float32(hi.X)+c.padding, float32(hi.Y)+c.padding) {
 			continue
 		}
 		if c.staticCount > 0 {
@@ -391,24 +430,23 @@ func (t *Tilemap) appendItems(items []renderItem, bounds viewport) []renderItem 
 		}
 		if c.animatedCount > 0 {
 			if c.dirty {
-				v, _ := t.chunkVertices(true, c.cells)
+				v, _ := t.layerVertices(true, c.cells, t.animatedLayers[c.layer:c.layer+1], c.vertices[:0], false)
 				gl.BindBuffer(gl.ARRAY_BUFFER, c.animatedMesh.vbo)
-				gl.BufferData(gl.ARRAY_BUFFER, 4*len(v), gl.Ptr(v), gl.DYNAMIC_DRAW)
+				gl.BufferSubData(gl.ARRAY_BUFFER, 0, 4*len(v), gl.Ptr(v))
 				c.dirty = false
 			}
 			base.vao, base.indices = c.animatedMesh.vao, c.animatedCount
 			items = append(items, base)
 		}
 	}
+	for _, a := range t.animatedTiles {
+		a.advanced = false
+	}
 	t.changed = false
 	return items
 }
 
 func (t *Tilemap) vertices(animated bool) ([]float32, []uint32) {
-	return t.chunkVertices(animated, image.Rect(0, 0, t.width, t.height))
-}
-
-func (t *Tilemap) chunkVertices(animated bool, cells image.Rectangle) ([]float32, []uint32) {
 	var layers [][]int
 	if animated {
 		layers = t.animatedLayers
@@ -416,30 +454,23 @@ func (t *Tilemap) chunkVertices(animated bool, cells image.Rectangle) ([]float32
 		layers = t.staticLayers
 	}
 
-	tiles := cells.Dx() * cells.Dy()
-	vertices := make([]float32, 0, tiles*5*4*len(layers)) // tiles * 4 vertices * 5 data points per vertex (x,y,z,u,v) * layers
-	indices := make([]uint32, 0, tiles*6*len(layers))     // For every tile we have 2 tris, 3 vertices each for total 6 * layers
+	return t.layerVertices(animated, image.Rect(0, 0, t.width, t.height), layers, nil, true)
+}
 
+func (t *Tilemap) layerVertices(animated bool, cells image.Rectangle, layers [][]int, vertices []float32, buildIndices bool) ([]float32, []uint32) {
+	var indices []uint32
 	offset := uint32(0)
-	for l := 0; l < len(layers); l++ {
+	for _, layer := range layers {
 		for row := cells.Min.Y; row < cells.Max.Y; row++ {
 			for col := cells.Min.X; col < cells.Max.X; col++ {
 				i := row*t.width + col
-				tile := layers[l][i]
+				tile := layer[i]
 				if tile == -1 {
 					continue
 				}
 
-				// get tile position in pixels
-				halfTile := (t.tileSize / 2)
-
-				x := col*t.tileSize + halfTile
-				y := row*t.tileSize + halfTile
-
-				xf := float32(x)
-				yf := float32(y)
-				ht := float32(halfTile)
-
+				xf, yf := float32(col*t.tileSize), float32(row*t.tileSize)
+				size := float32(t.tileSize)
 				tex := t.textures[tile]
 				if animated {
 					anim, ok := t.animatedTiles[tile]
@@ -457,17 +488,19 @@ func (t *Tilemap) chunkVertices(animated bool, cells image.Rectangle) ([]float32
 				}
 
 				vertices = append(vertices,
-					xf-ht, yf-ht, float32(l), tex.texCoords[0], tex.texCoords[2],
-					xf+ht, yf-ht, float32(l), tex.texCoords[1], tex.texCoords[2],
-					xf+ht, yf+ht, float32(l), tex.texCoords[1], tex.texCoords[3],
-					xf-ht, yf+ht, float32(l), tex.texCoords[0], tex.texCoords[3],
+					xf, yf, 0, tex.texCoords[0], tex.texCoords[2],
+					xf+size, yf, 0, tex.texCoords[1], tex.texCoords[2],
+					xf+size, yf+size, 0, tex.texCoords[1], tex.texCoords[3],
+					xf, yf+size, 0, tex.texCoords[0], tex.texCoords[3],
 				)
 
-				indices = append(indices,
-					0+offset, 1+offset, 3+offset,
-					1+offset, 2+offset, 3+offset,
-				)
-				offset += 4
+				if buildIndices {
+					indices = append(indices,
+						0+offset, 1+offset, 3+offset,
+						1+offset, 2+offset, 3+offset,
+					)
+					offset += 4
+				}
 			}
 		}
 	}

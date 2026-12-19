@@ -9,16 +9,20 @@ import (
 type window struct {
 	win            *glfw.Window
 	integerScaling bool
-
-	// These are to fix incorrect rendering on macOS
-	windowMoved bool
-	moveDir     int
 }
 
-func createWindow(width, height int) *window {
+func createWindow(width, height int, title string) (*window, error) {
+	if title == "" {
+		title = "Go Game Engine"
+	}
+	ready := false
+	defer func() {
+		if !ready {
+			glfw.Terminate()
+		}
+	}()
 	if err := glfw.Init(); err != nil {
-		glfw.Terminate()
-		panic(err)
+		return nil, err
 	}
 	log.Println("Initialised glfw")
 
@@ -26,39 +30,25 @@ func createWindow(width, height int) *window {
 	glfw.WindowHint(glfw.ContextVersionMajor, 4)
 	glfw.WindowHint(glfw.ContextVersionMinor, 1)
 	glfw.WindowHint(glfw.OpenGLProfile, glfw.OpenGLCoreProfile)
-	glfw.WindowHint(glfw.ContextVersionMajor, 4)
 	glfw.WindowHint(glfw.OpenGLForwardCompatible, glfw.True)
 
-	win, err := glfw.CreateWindow(width, height, "Go Game Engine", nil, nil)
+	win, err := glfw.CreateWindow(width, height, title, nil, nil)
 	if err != nil {
-		panic(err)
-	}
-
-	gameWindow := &window{
-		win:         win,
-		windowMoved: false,
-		moveDir:     1,
+		return nil, err
 	}
 
 	win.MakeContextCurrent()
 	glfw.SwapInterval(1)
 
 	log.Println("Created window")
-	return gameWindow
+	ready = true
+	return &window{win: win}, nil
 }
 
-func (w *window) setTitle(title string) {
-	w.win.SetTitle(title)
-}
+// SetTitle changes the title of the open game window.
+func (g *Game) SetTitle(title string) { g.window.win.SetTitle(title) }
 
 func (w *window) redraw() {
-	// These are to fix incorrect rendering on macOS
-	if !w.windowMoved {
-		// x, y := w.win.GetPos()
-		// w.win.SetPos(x+w.moveDir, y)
-		// w.moveDir *= -1
-		// w.windowMoved = true
-	}
 	w.win.SwapBuffers()
 }
 
@@ -80,6 +70,7 @@ func (w *window) Terminate() {
 	glfw.Terminate()
 }
 
+// WindowSize requires a current game context on the calling thread.
 func WindowSize() (int, int) {
 	return glfw.GetCurrentContext().GetSize()
 }

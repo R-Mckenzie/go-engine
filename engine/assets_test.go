@@ -72,7 +72,10 @@ func TestAssetGPU(t *testing.T) {
 	}
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
-	win := createWindow(128, 128)
+	win, err := createWindow(128, 128, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 	defer win.Terminate()
 	if err := gl.Init(); err != nil {
 		t.Fatal(err)

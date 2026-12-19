@@ -6,7 +6,7 @@ import (
 	"io/fs"
 	"log"
 	"os"
-	"strings"
+	"slices"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
 	"github.com/go-gl/mathgl/mgl32"
@@ -30,15 +30,41 @@ var uiFragmentSource string
 type Shader struct{ *program }
 
 type program struct {
+	cleanup  *gpuCleanupEntry
 	id       uint32
 	uniforms map[string]int32
 }
 
 var shaderMap map[string]Shader
 
+// Deprecated: Use [Assets.LoadShader] instead. LoadShader panics on error.
 func LoadShader(vertex, fragment, name string) {
 	shader := NewShaderFromFile(vertex, fragment)
-	shaderMap[name] = shader
+	registerShader(name, shader)
+}
+
+// Replacing a named program also switches the active post pass.
+func registerShader(name string, next Shader) {
+	old := shaderMap[name]
+	shaderMap[name] = next
+	if old.program == nil || old == next {
+		return
+	}
+	if r, ok := Renderer.(*renderer); ok && r.postShader == old {
+		r.postShader = next
+	}
+	watchedShaders = slices.DeleteFunc(watchedShaders, func(w shaderFiles) bool { return w.shader == old })
+	old.cleanup.release()
+}
+
+func shaderLog(id uint32, size int32, read func(uint32, int32, *int32, *uint8)) string {
+	if size <= 0 {
+		return "no driver log"
+	}
+	buf := make([]byte, size)
+	var n int32
+	read(id, size, &n, &buf[0])
+	return string(buf[:n])
 }
 
 func linkProgram(vertex, fragment string) (uint32, error) {
@@ -65,8 +91,7 @@ func linkProgram(vertex, fragment string) (uint32, error) {
 	if status == gl.FALSE {
 		var logLength int32
 		gl.GetProgramiv(id, gl.INFO_LOG_LENGTH, &logLength)
-		log := strings.Repeat("\x00", int(logLength+1))
-		gl.GetProgramInfoLog(id, logLength, nil, gl.Str(log))
+		log := shaderLog(id, logLength, gl.GetProgramInfoLog)
 		gl.DeleteProgram(id)
 		return 0, fmt.Errorf("shader linking error: %v", log)
 	}
@@ -74,13 +99,15 @@ func linkProgram(vertex, fragment string) (uint32, error) {
 	return id, nil
 }
 
+// NewShaderFromString compiles and links GLSL source strings. Panics on error.
+// Prefer [Assets.LoadShader] for loading post-processing shaders.
 func NewShaderFromString(vertexSrc, fragmentSrc string) Shader {
 	id, err := linkProgram(vertexSrc, fragmentSrc)
 	if err != nil {
 		panic(err)
 	}
-	s := Shader{&program{id, make(map[string]int32)}}
-	trackGPUCleanup(func() { gl.DeleteProgram(s.id) })
+	s := Shader{&program{id: id, uniforms: make(map[string]int32)}}
+	s.cleanup = trackGPUCleanup(func() { gl.DeleteProgram(s.id) })
 	return s
 }
 
@@ -93,13 +120,14 @@ type shaderFiles struct {
 
 var watchedShaders []shaderFiles
 
+// Deprecated: Use [Assets.LoadShader] instead. NewShaderFromFile panics on error.
 func NewShaderFromFile(vertexPath, fragmentPath string) Shader {
 	return loadShaderFiles(vertexPath, fragmentPath, os.ReadFile)
 }
 
-// LoadShader registers a shader from the asset filesystem. WatchShaders still polls disk for edits.
+// LoadShader registers a shader globally until replacement or GPU shutdown, even after Assets.Unload. WatchShaders still polls disk for edits.
 func (a *Assets) LoadShader(vertex, fragment, name string) {
-	shaderMap[name] = loadShaderFiles(vertex, fragment, func(path string) ([]byte, error) { return fs.ReadFile(a.files, path) })
+	registerShader(name, loadShaderFiles(vertex, fragment, func(path string) ([]byte, error) { return fs.ReadFile(a.files, path) }))
 }
 
 func loadShaderFiles(vertexPath, fragmentPath string, read func(string) ([]byte, error)) Shader {
@@ -177,8 +205,17 @@ func (s Shader) SetFloat(name string, v float32) {
 	gl.Uniform1f(s.UniformLoc(name), v)
 }
 
+func uniformCount(count int32, components int, v []float32) int32 {
+	if count < 0 || int(count) > len(v)/components {
+		panic("engine: invalid uniform array count")
+	}
+	return count
+}
+
 func (s Shader) SetFloatArray(name string, i int32, v []float32) {
-	gl.Uniform1fv(s.UniformLoc(name), i, &v[0])
+	if uniformCount(i, 1, v) > 0 {
+		gl.Uniform1fv(s.UniformLoc(name), i, &v[0])
+	}
 }
 
 func (s Shader) SetVec2(name string, v mgl32.Vec2) {
@@ -186,7 +223,9 @@ func (s Shader) SetVec2(name string, v mgl32.Vec2) {
 }
 
 func (s Shader) SetVec2Array(name string, i int32, v []float32) {
-	gl.Uniform2fv(s.UniformLoc(name), i, &v[0])
+	if uniformCount(i, 2, v) > 0 {
+		gl.Uniform2fv(s.UniformLoc(name), i, &v[0])
+	}
 }
 
 func (s Shader) SetVec3(name string, v mgl32.Vec3) {
@@ -194,7 +233,9 @@ func (s Shader) SetVec3(name string, v mgl32.Vec3) {
 }
 
 func (s Shader) SetVec3Array(name string, i int32, v []float32) {
-	gl.Uniform3fv(s.UniformLoc(name), i, &v[0])
+	if uniformCount(i, 3, v) > 0 {
+		gl.Uniform3fv(s.UniformLoc(name), i, &v[0])
+	}
 }
 
 func (s Shader) SetVec4(name string, v mgl32.Vec4) {
@@ -202,7 +243,9 @@ func (s Shader) SetVec4(name string, v mgl32.Vec4) {
 }
 
 func (s Shader) SetVec4Array(name string, i int32, v []float32) {
-	gl.Uniform4fv(s.UniformLoc(name), i, &v[0])
+	if uniformCount(i, 4, v) > 0 {
+		gl.Uniform4fv(s.UniformLoc(name), i, &v[0])
+	}
 }
 
 func (s Shader) SetMatrix(name string, value mgl32.Mat4) {
@@ -210,7 +253,7 @@ func (s Shader) SetMatrix(name string, value mgl32.Mat4) {
 	gl.UniformMatrix4fv(s.UniformLoc(name), 1, false, &mat[0])
 }
 
-func (s *Shader) UniformLoc(name string) int32 {
+func (s Shader) UniformLoc(name string) int32 {
 	loc, ok := s.uniforms[name]
 	if !ok {
 		loc = gl.GetUniformLocation(s.id, gl.Str(name+"\x00"))
@@ -237,8 +280,7 @@ func compileShader(src string, shaderType uint32) (uint32, error) {
 	if status == gl.FALSE {
 		var logLength int32
 		gl.GetShaderiv(shader, gl.INFO_LOG_LENGTH, &logLength)
-		log := strings.Repeat("\x00", int(logLength+1))
-		gl.GetShaderInfoLog(shader, logLength, nil, gl.Str(log))
+		log := shaderLog(shader, logLength, gl.GetShaderInfoLog)
 		gl.DeleteShader(shader)
 		return 0, fmt.Errorf("shader compilation failed: %v", log)
 	}

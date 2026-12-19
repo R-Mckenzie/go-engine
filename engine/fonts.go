@@ -1,9 +1,7 @@
 package engine
 
 import (
-	"bufio"
 	"image"
-	"image/png"
 	"log"
 	"math"
 	"os"
@@ -17,11 +15,9 @@ import (
 )
 
 type Font struct {
-	managed       bool
-	ttf           truetype.Font
-	glyphs        map[int][]glyph
-	atlas         map[int]Image
-	renderedSizes []int
+	ttf    truetype.Font
+	glyphs map[int][]glyph
+	atlas  map[int]Image
 }
 
 type stringRenderItemSize struct {
@@ -36,11 +32,7 @@ func LoadFont(path string) (*Font, error) {
 		return nil, err
 	}
 
-	font, err := decodeFont(data)
-	if err == nil {
-		font.managed = false
-	}
-	return font, err
+	return decodeFont(data)
 }
 
 func decodeFont(data []byte) (*Font, error) {
@@ -51,24 +43,28 @@ func decodeFont(data []byte) (*Font, error) {
 	}
 
 	return &Font{
-		managed: true, ttf: *ttf,
-		glyphs:        make(map[int][]glyph),
-		atlas:         make(map[int]Image),
-		renderedSizes: []int{},
+		ttf:    *ttf,
+		glyphs: make(map[int][]glyph),
+		atlas:  make(map[int]Image),
 	}, nil
 }
 
 func (f *Font) genNewFontSize(size int) {
-	low, high := rune(32), rune(127)
+	if size <= 0 || f.atlas == nil {
+		panic("engine: font must be loaded and size positive")
+	}
+	low, high := rune(32), rune(126)
 	glyphs := make([]glyph, high-low+1)
 
 	gc := int32(len(glyphs))
 	glyphsPerRow := int32(16)
-	glyphsPerCol := (gc / glyphsPerRow) + 1
+	glyphsPerCol := (gc + glyphsPerRow - 1) / glyphsPerRow
 
-	gb := f.ttf.Bounds(fixed.Int26_6(size))
-	gw := int32(gb.Max.X - gb.Min.X)
-	gh := int32((gb.Max.Y - gb.Min.Y) + 5)
+	scale := fixed.I(size)
+	gb := f.ttf.Bounds(scale)
+	left, ascent := gb.Min.X.Floor(), gb.Max.Y.Ceil()
+	gw := int32(gb.Max.X.Ceil() - left)
+	gh := int32(ascent - gb.Min.Y.Floor())
 	iw := gltext.Pow2(uint32(gw * glyphsPerRow))
 	ih := gltext.Pow2(uint32(gh * glyphsPerCol))
 
@@ -88,18 +84,18 @@ func (f *Font) genNewFontSize(size int) {
 
 	for ch := low; ch <= high; ch++ {
 		index := f.ttf.Index(ch)
-		metric := f.ttf.HMetric(fixed.Int26_6(size), index)
+		metric := f.ttf.HMetric(scale, index)
 
-		glyphs[gi].advance = int(metric.AdvanceWidth)
+		glyphs[gi].advance = max(1, metric.AdvanceWidth.Round())
 		glyphs[gi].x = int(gx)
-		glyphs[gi].y = int(gy) - int(gh)/2
+		glyphs[gi].y = int(gy)
 		glyphs[gi].width = int(gw)
 		glyphs[gi].height = int(gh)
 
-		pt := freetype.Pt(int(gx), int(gy)+int(c.PointToFixed(float64(size))>>8))
+		pt := freetype.Pt(int(gx)-left, int(gy)+ascent)
 		c.DrawString(string(ch), pt)
 
-		if gi%16 == 0 {
+		if (gi+1)%16 == 0 {
 			gx = 0
 			gy += gh
 		} else {
@@ -108,26 +104,21 @@ func (f *Font) genNewFontSize(size int) {
 		gi++
 	}
 
-	//== Build up OpenGL texture data
-	img = gltext.Pow2Image(img).(*image.RGBA)
 	ib := img.Bounds()
 	texWidth, texHeight := float32(ib.Dx()), float32(ib.Dy())
 
 	var tex uint32
 	gl.GenTextures(1, &tex)
-	if !f.managed {
-		id := tex
-		trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
-	}
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, int32(texWidth), int32(texHeight), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(img.Pix))
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA, int32(texWidth), int32(texHeight), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(imagePixels(img)))
 
 	atlas := Image{
-		id:     tex,
-		width:  texWidth,
-		height: texHeight,
+		id:      tex,
+		cleanup: textureCleanup(tex),
+		width:   texWidth,
+		height:  texHeight,
 	}
 
 	for i, glyph := range glyphs {
@@ -136,38 +127,42 @@ func (f *Font) genNewFontSize(size int) {
 
 	f.glyphs[size] = glyphs
 	f.atlas[size] = atlas
-	f.renderedSizes = append(f.renderedSizes, size)
 }
 
-func toPNG(img image.Image) {
-	// Save that RGBA image to disk.
-	outFile, err := os.Create("out2.png")
-	if err != nil {
-		log.Println(err)
-		os.Exit(1)
-	}
-	defer outFile.Close()
-	b := bufio.NewWriter(outFile)
-	err = png.Encode(b, img)
-	if err != nil {
-		log.Println(err)
-		os.Exit(1)
-	}
-	err = b.Flush()
-	if err != nil {
-		log.Println(err)
-		os.Exit(1)
-	}
-}
+func (f *Font) isPrintable(char rune) bool { return char >= 32 && char <= 126 }
 
-func (f *Font) isPrintable(char rune) bool {
-	if len(f.renderedSizes) == 0 {
-		return false
+// Measure returns the logical pixel width and height of str at size without
+// creating a GPU atlas. Unsupported runes measure as '?'.
+func (f *Font) Measure(str string, size int) Vec2 {
+	if f == nil || size <= 0 || str == "" || f.atlas == nil {
+		return Vec2{}
 	}
-	if char >= 32 && int(char)-32 < len(f.glyphs[f.renderedSizes[0]]) {
-		return true
+	if glyphs, ok := f.glyphs[size]; ok {
+		var width, height float32
+		for _, v := range str {
+			if !f.isPrintable(v) {
+				v = '?'
+			}
+			g := glyphs[v-32]
+			width += float32(g.advance)
+			if float32(g.height) > height {
+				height = float32(g.height)
+			}
+		}
+		return Vec2{width, height}
 	}
-	return false
+	scale := fixed.I(size)
+	gb := f.ttf.Bounds(scale)
+	gh := float32(gb.Max.Y.Ceil() - gb.Min.Y.Floor())
+	var width float32
+	for _, v := range str {
+		if !f.isPrintable(v) {
+			v = '?'
+		}
+		metric := f.ttf.HMetric(scale, f.ttf.Index(v))
+		width += float32(max(1, metric.AdvanceWidth.Round()))
+	}
+	return Vec2{width, gh}
 }
 
 // Returns the renderItem to be drawn, and the width in pixels from left edge to right edge
@@ -188,15 +183,15 @@ func (f *Font) renderItem(x, y float32, size int, str string) stringRenderItemSi
 
 	for _, v := range str {
 		if !f.isPrintable(v) {
-			continue
+			v = '?'
 		}
 		g := f.glyphs[size][v-32]
 		maxHeight = math.Max(maxHeight, float64(g.height))
 		vertices = append(vertices,
 			currentX, currentY, 0, g.texture.texCoords[0], g.texture.texCoords[2],
-			currentX+float32(g.width-1), currentY, 0, g.texture.texCoords[1], g.texture.texCoords[2],
-			currentX+float32(g.width-1), currentY+float32(g.height-1), 0, g.texture.texCoords[1], g.texture.texCoords[3],
-			currentX, currentY+float32(g.height-1), 0, g.texture.texCoords[0], g.texture.texCoords[3],
+			currentX+float32(g.width), currentY, 0, g.texture.texCoords[1], g.texture.texCoords[2],
+			currentX+float32(g.width), currentY+float32(g.height), 0, g.texture.texCoords[1], g.texture.texCoords[3],
+			currentX, currentY+float32(g.height), 0, g.texture.texCoords[0], g.texture.texCoords[3],
 		)
 		currentX += float32(g.advance)
 

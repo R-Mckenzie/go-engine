@@ -110,3 +110,15 @@ func TestPauseNavigation(t *testing.T) {
 		t.Fatal("skipped enabled Save")
 	}
 }
+
+func TestPauseNoticeLifetime(t *testing.T) {
+	s := room{notice: "Settings not saved"}
+	s.setPaused(true)
+	if s.notice == "" {
+		t.Fatal("opening menu discarded gameplay notice")
+	}
+	s.selectMenu(menuResume)
+	if s.paused || s.notice != "" {
+		t.Fatal("resume left menu state active")
+	}
+}

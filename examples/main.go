@@ -34,6 +34,7 @@ func main() {
 		log.Fatal("usage: go run ./examples [-watch-assets] [-inspect-light] [-profile | -snapshot file.png] lighting|emission|maps|animation|showcase|combat")
 	}
 	game := engine.CreateGame(960, 640)
+	defer game.Close()
 	if *watchAssets {
 		game.WatchAssets()
 	}

@@ -37,17 +37,23 @@ def main():
         stage = work / "stage"
         stage.mkdir()
         subprocess.run(
-            ["go", "build", "-trimpath", "-ldflags=-s -w", "-o", str(stage / binary), "."],
+            ["go", "build", "-mod=readonly", "-trimpath", "-ldflags=-s -w", "-o", str(stage / binary), "."],
             cwd=root, check=True,
         )
-        for document in ("README.md", "ARCHITECTURE.md"):
+        for document in ("LICENSE", "README.md", "ARCHITECTURE.md"):
             shutil.copyfile(root / document, stage / document)
+        notice = "ProggyClean-LICENSE.txt"
+        shutil.copyfile(root / "starter" / notice, stage / notice)
         (stage / "docs").mkdir()
         for guide in (root / "docs").glob("*.md"):
             shutil.copyfile(guide, stage / "docs" / guide.name)
         archive = Path(shutil.make_archive(str(work / name), archive_format, stage))
         unpacked = work / "unpacked"
         shutil.unpack_archive(archive, unpacked)
+        if (unpacked / "LICENSE").read_bytes() != (root / "LICENSE").read_bytes():
+            raise RuntimeError("Incorrect LICENSE in demo archive")
+        if (unpacked / notice).read_bytes() != (root / "starter" / notice).read_bytes():
+            raise RuntimeError("Incorrect font licence in demo archive")
         empty = work / "empty"
         empty.mkdir()
         smoke(unpacked / binary, "-check-assets", "Embedded assets OK", empty)

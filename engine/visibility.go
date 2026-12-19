@@ -17,6 +17,9 @@ func cameraBounds(c Camera) viewport {
 		b := cam.ScreenToWorld(mgl32.Vec2{ScreenW, ScreenH})
 		return viewport{a.X(), a.Y(), b.X(), b.Y()}
 	case *Camera2D:
+		if cam == nil {
+			return viewport{}
+		}
 		return cameraBounds(*cam)
 	default:
 		// Custom view matrices may rotate or shear the world.

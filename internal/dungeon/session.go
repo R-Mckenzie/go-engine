@@ -21,6 +21,7 @@ type Options struct {
 // Run opens the demo using files for both the UI and dungeon assets.
 func Run(files fs.FS, opts Options) {
 	game := engine.CreateGameFS(width, height, files)
+	defer game.Close()
 	if opts.WatchAssets {
 		game.WatchAssets()
 	} else if opts.WatchShaders {

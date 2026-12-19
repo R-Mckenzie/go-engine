@@ -60,7 +60,7 @@ func (assets *Assets) LoadClip(path string, clip Clip) (*SpriteClip, error) {
 		return nil, err
 	}
 	width, height := int(img.width), int(img.height)
-	if width%w != 0 || height%h != 0 {
+	if width <= 0 || height <= 0 || width%w != 0 || height%h != 0 {
 		return nil, fmt.Errorf("load clip %q: FrameWidth %d and FrameHeight %d must divide the %dx%d sheet exactly", path, w, h, width, height)
 	}
 	cols, rows := width/w, height/h
@@ -89,6 +89,17 @@ func (c *SpriteClip) NewSprite() *ManagedSprite {
 	return m
 }
 
+// SpawnClip registers a sprite from a clip loaded with [Scene2D.LoadClip],
+// stopped on frame zero. Call Play or PlayOnce to start playback.
+func (s *Scene2D) SpawnClip(clip *SpriteClip) *ManagedSprite {
+	if clip == nil {
+		panic("engine: nil clip")
+	}
+	m := s.spawnSprite(clip.sprite)
+	m.SetClip(clip)
+	return m
+}
+
 // AnimatedSprite registers a sprite stopped on frame zero. Call Play to loop
 // or PlayOnce to hold the last frame after a single pass.
 func (s *Scene2D) AnimatedSprite(path string, clip Clip) (*ManagedSprite, error) {
@@ -96,9 +107,7 @@ func (s *Scene2D) AnimatedSprite(path string, clip Clip) (*ManagedSprite, error)
 	if err != nil {
 		return nil, err
 	}
-	m := s.spawnSprite(data.sprite)
-	m.SetClip(data)
-	return m, nil
+	return s.SpawnClip(data), nil
 }
 
 // SetClip selects frame zero and stops playback. The centre, scale, facing,
@@ -108,6 +117,20 @@ func (m *ManagedSprite) SetClip(clip *SpriteClip) {
 	m.sprite = clip.sprite
 	m.animation = clip.animation
 	m.revision++
+}
+
+// PlayClip switches to clip and starts looping playback at frame zero.
+func (m *ManagedSprite) PlayClip(clip *SpriteClip) *ManagedSprite {
+	m.SetClip(clip)
+	m.Play()
+	return m
+}
+
+// PlayClipOnce switches to clip and starts a single pass at frame zero.
+func (m *ManagedSprite) PlayClipOnce(clip *SpriteClip) *ManagedSprite {
+	m.SetClip(clip)
+	m.PlayOnce()
+	return m
 }
 
 // Play restarts looping playback at frame zero.

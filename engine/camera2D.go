@@ -32,7 +32,7 @@ func (c *Camera2D) SetPos(x, y int) {
 // SetZoom changes the number of logical screen pixels per world pixel.
 // Invalid factors leave the zoom unchanged. Call Follow afterwards to recenter.
 func (c *Camera2D) SetZoom(factor float32) {
-	if factor > 0 && factor <= math.MaxFloat32 {
+	if factor > 0 && factor <= math.MaxFloat32 && finite(1/factor) {
 		c.zoom = factor
 	}
 }

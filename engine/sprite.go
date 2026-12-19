@@ -44,7 +44,7 @@ func (s *Sprite) SetNormal(texture *Texture) {
 // Pass nil or zero strength to disable emission.
 func (s *Sprite) SetEmission(texture *Texture, strength float32) {
 	s.emission, s.strength = Image{}, 0
-	if texture != nil && strength > 0 {
+	if texture != nil && strength > 0 && finite(strength) {
 		s.emission, s.strength = texture.image, strength
 	}
 }
@@ -59,7 +59,7 @@ func (s Sprite) appendItems(items []renderItem, bounds viewport) []renderItem {
 		emission: s.emission, strength: s.strength,
 		sprite: true, width: s.Width, height: s.Height, uv: s.texture.texCoords,
 		transform: s.Transform, image: s.texture.image,
-		sortY: s.Pos[1]*s.Scale[1] + s.SortOffset,
+		sortY: s.Pos[1] + s.SortOffset,
 	}
 	if s.normal != nil {
 		ri.normals = s.normal.image
@@ -102,6 +102,9 @@ func (a *Animator) Trigger(name string) {
 }
 
 func (a *Animator) Frame() Texture {
+	if a.Current == nil {
+		return Texture{}
+	}
 	return a.Current.Frame()
 }
 
@@ -124,6 +127,9 @@ type Animation struct {
 // Use positive dimensions and fps. flipX mirrors each frame horizontally.
 // Call [Animation.Play] or [Animation.PlayOnce] to start playback.
 func NewAnimation(sheet Image, fps, sheetWidth, sheetHeight, spriteWidth, spriteHeight int, flipX bool) *Animation {
+	if fps <= 0 || fps > int(time.Second) || sheetWidth <= 0 || sheetHeight <= 0 || spriteWidth <= 0 || spriteHeight <= 0 || sheetWidth > int(^uint(0)>>1)/sheetHeight {
+		panic("engine: invalid animation dimensions or frame rate")
+	}
 	frames := sheetWidth * sheetHeight
 	textures := make([]Texture, frames)
 	for i := range textures {
@@ -152,7 +158,7 @@ func (a *Animator) Update(dt time.Duration) {
 
 // Update advances playback by dt, retaining fractional frame time.
 func (a *Animation) Update(dt time.Duration) {
-	if !a.IsPlaying {
+	if !a.IsPlaying || dt <= 0 {
 		return
 	}
 	a.elapsed += dt

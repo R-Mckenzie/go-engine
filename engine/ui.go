@@ -1,24 +1,60 @@
 package engine
 
 import (
+	"unicode/utf8"
+
 	"github.com/go-gl/mathgl/mgl32"
 )
 
-type ui struct {
-	input *input
-	skin  Texture
-	font  *Font
+// UIContext draws immediate-mode screen-space controls between Begin and End.
+type UIContext struct {
+	pointer     mgl32.Vec2
+	inside      bool
+	checkboxY   float32
+	input       *InputState
+	skin        Texture
+	font        *Font
+	defaultFont *Font
 }
 
-func (ui *ui) Begin() { Renderer.beginUI() }
-func (ui *ui) End()   {}
+func (ui *UIContext) Begin() {
+	ui.checkboxY = 0
+	if ui.input != nil && ui.input.window != nil {
+		ui.pointer, ui.inside = ui.input.Pointer()
+	}
+	Renderer.beginUI()
+}
+func (ui *UIContext) End() {}
 
-func (ui *ui) Button(x, y, w, h float32, label string, colour mgl32.Vec4) bool {
+// Screen returns the logical viewport bounds in screen pixels.
+func (ui *UIContext) Screen() UIRect { return UIRect{W: ScreenW, H: ScreenH} }
+
+// SetFont switches the active UI font. Pass nil to restore the default font.
+func (ui *UIContext) SetFont(f *Font) {
+	if f == nil {
+		ui.font = ui.defaultFont
+		return
+	}
+	ui.font = f
+}
+
+// Font returns the active UI font.
+func (ui *UIContext) Font() *Font { return ui.font }
+
+// Measure returns the logical pixel dimensions of label at fontSize using the active font.
+func (ui *UIContext) Measure(label string, fontSize int) Vec2 {
+	if ui == nil || ui.font == nil {
+		return Vec2{}
+	}
+	return ui.font.Measure(label, fontSize)
+}
+
+func (ui *UIContext) Button(x, y, w, h float32, label string, colour mgl32.Vec4) bool {
 	printData := ui.font.renderItem(x, y, 32, label)
 	printData.ri.transform.Pos = printData.ri.transform.Pos.Add(mgl32.Vec3{(w / 2) - (printData.size[0] / 2), (h / 2) - (printData.size[1] / 2)})
 	printData.ri.colour = mgl32.Vec4{0, 0, 0, 1}
 
-	hovered := ui.regionhit(x, y, w, h)
+	hovered, clicked := ui.Region(x, y, w, h)
 	if hovered {
 		if (colour[0]+colour[1]+colour[2])/3 < 0.5 {
 			colour = colour.Add(mgl32.Vec4{0.3, 0.3, 0.3, 0})
@@ -29,7 +65,9 @@ func (ui *ui) Button(x, y, w, h float32, label string, colour mgl32.Vec4) bool {
 			y -= 2
 			printData.ri.transform.Pos[1] -= 2
 		}
-
+		for i := range 3 {
+			colour[i] = min(1, max(0, colour[i]))
+		}
 	}
 
 	vertices, indices := quad(w, h, mgl32.Vec4{0, 1, 0, 1})
@@ -45,10 +83,10 @@ func (ui *ui) Button(x, y, w, h float32, label string, colour mgl32.Vec4) bool {
 	Renderer.PushUI(ri)
 	Renderer.PushUI(printData.ri)
 
-	return hovered && ui.input.clicked
+	return clicked
 }
 
-func (ui *ui) Label(label string, x, y float32, fontSize int, colour mgl32.Vec4) mgl32.Vec2 {
+func (ui *UIContext) Label(label string, x, y float32, fontSize int, colour mgl32.Vec4) mgl32.Vec2 {
 	printData := ui.font.renderItem(x, y, fontSize, label)
 	printData.ri.colour = colour
 	Renderer.PushUI(printData.ri)
@@ -64,46 +102,33 @@ func (f textField) contains(pos mgl32.Vec2) bool {
 	return pos.X() >= f.x && pos.X() < f.x+f.w && pos.Y() >= f.y && pos.Y() < f.y+f.h
 }
 
-func (ui *ui) TextInput(hint string, x, y float32, widthInChars, fontSize int, buf *string) {
+func (ui *UIContext) TextInput(hint string, x, y float32, widthInChars, fontSize int, buf *string) {
 	ui.TextInputColors(hint, x, y, widthInChars, fontSize, buf, mgl32.Vec4{0, 0, 0, 1}, mgl32.Vec4{1, 1, 1, 1})
 }
 
 // TextInputColors renders an editable field using the supplied text and background colours.
-func (ui *ui) TextInputColors(hint string, x, y float32, widthInChars, fontSize int, buf *string, fg, bg mgl32.Vec4) {
+func (ui *UIContext) TextInputColors(hint string, x, y float32, widthInChars, fontSize int, buf *string, fg, bg mgl32.Vec4) {
 	if ui.input.focused == buf {
-		for _, c := range ui.input.textInput {
-			if c == '\b' {
-				if len(*buf) > 0 {
-					*buf = (*buf)[:len(*buf)-1]
-				}
-			} else if ui.font.isPrintable(c) && len(*buf) < widthInChars {
-				*buf += string(c)
-			}
-		}
+		*buf = editText(*buf, ui.input.textInput, widthInChars)
 	}
-	var w, h float32
 	var stringRender stringRenderItemSize
-	var strlen int
 
 	if len(*buf) > 0 {
 		// Show buf
 		stringRender = ui.font.renderItem(x, y, fontSize, *buf)
 		stringRender.ri.colour = fg
-		strlen = len(*buf)
 	} else {
 		// Show hint
 		stringRender = ui.font.renderItem(x, y, fontSize, hint)
 		stringRender.ri.colour = fg.Add(bg).Mul(.5)
-		strlen = len(hint)
 	}
 
-	w = (stringRender.size[0] / float32(max(1, strlen))) * float32(widthInChars)
-	h = stringRender.size[1]
-
+	cell := ui.font.glyphs[fontSize][0]
+	w, h := float32(cell.advance)*float32(max(widthInChars, 1)), float32(cell.height)
 	colour := bg
 	field := textField{x, y, w, h, buf}
 	ui.input.fields = append(ui.input.fields, field)
-	mouse, inside := ui.input.Pointer()
+	mouse, inside := ui.pointer, ui.inside
 	if ui.input.focused == buf || (inside && field.contains(mouse)) {
 		colour = bg.Mul(.9).Add(fg.Mul(.1))
 	}
@@ -123,12 +148,37 @@ func (ui *ui) TextInputColors(hint string, x, y float32, widthInChars, fontSize 
 	Renderer.PushUI(stringRender.ri)
 }
 
-func (ui *ui) Checkbox(label string, val *bool) {
-
+// Each unsupported rune occupies one cell and renders as a question mark.
+func editText(value string, keys []rune, width int) string {
+	for _, key := range keys {
+		if key == '\b' {
+			_, size := utf8.DecodeLastRuneInString(value)
+			value = value[:len(value)-size]
+		} else if key >= 32 && key <= 126 && utf8.RuneCountInString(value) < width {
+			value += string(key)
+		}
+	}
+	return value
 }
 
-func (ui *ui) regionhit(x, y, w, h float32) bool {
-	mouse, inside := ui.input.Pointer()
+// Checkbox stacks toggles from the top left in submission order.
+func (ui *UIContext) Checkbox(label string, val *bool) {
+	mark := "[ ] "
+	if *val {
+		mark = "[x] "
+	}
+	size := ui.Label(mark+label, 0, ui.checkboxY, 20, mgl32.Vec4{1, 1, 1, 1})
+	if _, clicked := ui.Region(0, ui.checkboxY, size.X(), size.Y()); clicked {
+		*val = !*val
+	}
+	ui.checkboxY += size.Y()
+}
+
+// Hover reports pointer position without claiming a press from child controls.
+func (ui *UIContext) Hover(r UIRect) bool { return ui.regionhit(r.X, r.Y, r.W, r.H) }
+
+func (ui *UIContext) regionhit(x, y, w, h float32) bool {
+	mouse, inside := ui.pointer, ui.inside
 	if !inside || mouse.X() < x || mouse.Y() < y || mouse.X() >= x+w || mouse.Y() >= y+h {
 		return false
 	}
@@ -136,7 +186,7 @@ func (ui *ui) regionhit(x, y, w, h float32) bool {
 }
 
 // Rect draws a solid rectangle in logical screen pixels.
-func (ui *ui) Rect(x, y, w, h float32, colour mgl32.Vec4) {
+func (ui *UIContext) Rect(x, y, w, h float32, colour mgl32.Vec4) {
 	if w <= 0 || h <= 0 {
 		return
 	}
@@ -144,7 +194,7 @@ func (ui *ui) Rect(x, y, w, h float32, colour mgl32.Vec4) {
 }
 
 // CenterLabel positions the center of a label at (x, y).
-func (ui *ui) CenterLabel(label string, x, y float32, size int, colour mgl32.Vec4) {
+func (ui *UIContext) CenterLabel(label string, x, y float32, size int, colour mgl32.Vec4) {
 	text := ui.font.renderItem(x, y, size, label)
 	text.ri.transform.Pos[0] -= float32(int(text.size[0] / 2))
 	text.ri.transform.Pos[1] -= float32(int(text.size[1] / 2))
@@ -152,8 +202,16 @@ func (ui *ui) CenterLabel(label string, x, y float32, size int, colour mgl32.Vec
 	Renderer.PushUI(text.ri)
 }
 
-// Region reports pointer state for a custom immediate-mode control.
-func (ui *ui) Region(x, y, w, h float32) (hovered, clicked bool) {
+// Region reports current hover. The first matching control consumes the press at its original position.
+func (ui *UIContext) Region(x, y, w, h float32) (hovered, clicked bool) {
 	hovered = ui.regionhit(x, y, w, h)
-	return hovered, hovered && ui.input.clicked
+	return hovered, ui.input.claimClick(textField{x: x, y: y, w: w, h: h})
+}
+
+func (i *InputState) claimClick(bounds textField) bool {
+	if !i.clicked || i.focused != nil || !bounds.contains(i.presses[0]) {
+		return false
+	}
+	i.clicked = false
+	return true
 }

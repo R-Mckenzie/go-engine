@@ -23,7 +23,7 @@ func TestScene2DPasses(t *testing.T) {
 	oldRenderer, oldUI := Renderer, UI
 	defer func() { Renderer, UI = oldRenderer, oldUI }()
 	r := &sceneRecorder{}
-	Renderer, UI = r, &ui{}
+	Renderer, UI = r, &UIContext{}
 	s := NewScene2D(nil)
 	s.Update(targetDelta)
 	s.Draw()

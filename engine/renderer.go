@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
@@ -11,24 +12,28 @@ import (
 const MAX_LIGHTS = 15
 
 type renderer struct {
-	renderBuffer    []renderItem
-	spriteMesh      *mesh
-	batchVertices   []float32
-	batchIndices    []uint32
-	uiBuffer        []renderItem
-	lastUIRect      bool
-	uiMesh          *mesh
-	ambientLight    mgl32.Vec3
-	activeCam       Camera
-	bounds          viewport
-	disableCulling  bool
-	projection      mgl32.Mat4
-	postShader      Shader
-	lights          []Light
-	droppedLights   int
-	postFB          frameBuffer
-	bloom           bloomPass
-	screenTransform Transform
+	renderBuffer       []renderItem
+	spriteMesh         *mesh
+	batchVertices      []float32
+	batchIndices       []uint32
+	uiBuffer           []renderItem
+	uiVertices         []float32
+	uiIndices          []uint32
+	lastUIRect         bool
+	uiMesh             *mesh
+	ambientLight       mgl32.Vec3
+	activeCam          Camera
+	bounds             viewport
+	disableCulling     bool
+	projection         mgl32.Mat4
+	exposure           float32
+	postShader         Shader
+	positions, colours [MAX_LIGHTS * 4]float32
+	falloffs           [MAX_LIGHTS * 3]float32
+	lights             []Light
+	droppedLights      int
+	postFB             frameBuffer
+	bloom              bloomPass
 }
 
 type renderItem struct {
@@ -40,6 +45,7 @@ type renderItem struct {
 	width, height, sortY float32
 	uv                   mgl32.Vec4
 	// UI geometry is streamed through a single reusable mesh.
+	reusable   bool
 	vertices   []float32
 	elements   []uint32
 	vao        uint32
@@ -100,7 +106,7 @@ type postprocessShader struct {
 }
 
 // Initialises a 2D renderer. Takes in the width and height of the window render target
-func Renderer2DInit(width, height float32) Renderer2D {
+func initRenderer2D(width, height float32) Renderer2D {
 	watchedShaders = nil
 	shaderMap = make(map[string]Shader)
 	objectShader = defaultShader{NewShaderFromString(vertexShaderSource, fragmentShaderSource)}
@@ -130,36 +136,28 @@ func Renderer2DInit(width, height float32) Renderer2D {
 	}
 }
 
-func pushLightUniforms(lights []Light) {
-	positions := make([]float32, 0, MAX_LIGHTS*4) // xyz and radius
-	falloffs := make([]float32, 0, MAX_LIGHTS*3)  // vec3
-	colours := make([]float32, 0, MAX_LIGHTS*4)   // vec4
-
-	for i := 0; i < MAX_LIGHTS; i++ {
-		if i < len(lights) {
-			light := lights[i]
-			position := light.position
-
-			positions = append(positions, position[0], position[1], position[2], light.radius)
-			falloffs = append(falloffs, light.Falloffs[0], light.Falloffs[1], light.Falloffs[2])
-			colours = append(colours, light.Colour[0], light.Colour[1], light.Colour[2], light.Colour[3])
-		} else {
-			positions = append(positions, 0, 0, 0, 0)
-			falloffs = append(falloffs, 0, 0, 0)
-			colours = append(colours, 0, 0, 0, 0)
-		}
+func (r *renderer) pushLightUniforms() {
+	for i, l := range r.lights {
+		copy(r.positions[4*i:], l.position[:])
+		r.positions[4*i+3] = l.radius
+		copy(r.colours[4*i:], l.Colour[:])
+		copy(r.falloffs[3*i:], l.Falloffs[:])
 	}
-
-	objectShader.SetVec4Array("lightPos", MAX_LIGHTS, positions)
-	objectShader.SetVec4Array("lightColour", MAX_LIGHTS, colours)
-	objectShader.SetVec3Array("falloff", MAX_LIGHTS, falloffs)
+	n := int32(len(r.lights))
+	objectShader.SetInt("lightCount", n)
+	objectShader.SetVec4Array("lightPos", n, r.positions[:])
+	objectShader.SetVec4Array("lightColour", n, r.colours[:])
+	objectShader.SetVec3Array("falloff", n, r.falloffs[:])
 }
 
 func (r *renderer) BeginScene(c Camera, ambientLight mgl32.Vec3, exposure float32) {
 	r.renderBuffer = r.renderBuffer[:0]
 	r.lights = r.lights[:0]
 	r.droppedLights = 0
-	r.uiBuffer = r.uiBuffer[:0]
+	r.beginUI()
+	if cam, ok := c.(*Camera2D); c == nil || ok && cam == nil {
+		panic("engine: BeginScene requires a camera")
+	}
 	r.activeCam = c
 	r.bounds = cameraBounds(c)
 	if r.disableCulling {
@@ -169,17 +167,18 @@ func (r *renderer) BeginScene(c Camera, ambientLight mgl32.Vec3, exposure float3
 	r.SetBloom(16, 0.8)
 
 	objectShader.Use()
-	objectShader.SetInt("u_emission", 2)
+	objectShader.SetInt("u_emission", 0)
 	objectShader.SetInt("u_texture", 0) //GL_TEXTURE0
-	objectShader.SetInt("u_normals", 1) //GL_TEXTURE1
+	objectShader.SetInt("u_normals", 0)
 	objectShader.SetVec4("ambientLight", r.ambientLight.Vec4(1))
 
-	r.postShader.Use()
-	r.postShader.SetFloat("exposure", exposure)
+	r.exposure = exposure
 }
 
 func (r *renderer) beginUI() {
 	r.uiBuffer = r.uiBuffer[:0]
+	r.uiVertices = r.uiVertices[:0]
+	r.uiIndices = r.uiIndices[:0]
 }
 
 func (r *renderer) PushItem(renderable renderable) {
@@ -200,6 +199,14 @@ func (r *renderer) PushLight(light Light) {
 }
 
 func (r *renderer) PushUI(ri renderItem) {
+	// Debug and particle batches can be redrawn before the frame is flushed.
+	if ri.reusable {
+		startV, startI := len(r.uiVertices), len(r.uiIndices)
+		r.uiVertices = append(r.uiVertices, ri.vertices...)
+		r.uiIndices = append(r.uiIndices, ri.elements...)
+		ri.vertices = r.uiVertices[startV:]
+		ri.elements = r.uiIndices[startI:]
+	}
 	r.lastUIRect = false
 	r.uiBuffer = append(r.uiBuffer, ri)
 }
@@ -231,13 +238,17 @@ func worldOrder(a, b renderItem) int {
 	return cmp.Compare(a.sortY, b.sortY)
 }
 
+func (item renderItem) mirroredNormal() bool {
+	return item.useNormals && item.uv[0] > item.uv[1]
+}
+
 // Only merge adjacent sprites so transparent overlaps retain painter order.
 func (r *renderer) drawSprites(items []renderItem) int {
 	first := items[0]
 	vertices, indices := r.batchVertices[:0], r.batchIndices[:0]
 	count := 0
 	for _, item := range items {
-		if !item.sprite || item.image != first.image || item.useNormals != first.useNormals || item.normals != first.normals || item.emission != first.emission || item.strength != first.strength || item.effects != first.effects {
+		if !item.sprite || item.mirroredNormal() != first.mirroredNormal() || item.image != first.image || item.useNormals != first.useNormals || item.normals != first.normals || item.emission != first.emission || item.strength != first.strength || item.effects != first.effects {
 			break
 		}
 		model := item.model
@@ -270,7 +281,7 @@ func (r *renderer) render(display displayRect) (calls int) {
 	gl.Clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT)
 
 	objectShader.Use()
-	pushLightUniforms(r.lights)
+	r.pushLightUniforms()
 	view := r.activeCam.ViewMatrix()
 	slices.SortStableFunc(r.renderBuffer, worldOrder)
 	for items := r.renderBuffer; len(items) > 0; {
@@ -280,12 +291,15 @@ func (r *renderer) render(display displayRect) (calls int) {
 		objectShader.SetFloat("emissionStrength", item.strength)
 		objectShader.SetVec2("spriteEffects", item.effects)
 		if item.strength > 0 {
+			objectShader.SetInt("u_emission", 2)
 			gl.ActiveTexture(gl.TEXTURE2)
 			item.emission.Use()
 			gl.ActiveTexture(gl.TEXTURE0)
 		}
 		objectShader.SetBool("useNormals", item.useNormals)
 		if item.useNormals {
+			objectShader.SetInt("u_normals", 1)
+			objectShader.SetBool("mirrorNormal", item.mirroredNormal())
 			gl.ActiveTexture(gl.TEXTURE1)
 			item.normals.Use()
 			gl.ActiveTexture(gl.TEXTURE0)
@@ -324,11 +338,12 @@ func (r *renderer) render(display displayRect) (calls int) {
 		defer gl.Disable(gl.SCISSOR_TEST)
 	}
 
+	gl.ActiveTexture(gl.TEXTURE0)
 	r.postShader.Use()
+	r.postShader.SetFloat("exposure", r.exposure)
 	r.postShader.SetInt("u_texture", 0) //GL_TEXTURE0
 	r.postFB.tex.image.Use()
 	gl.BindVertexArray(screenVAO)
-	gl.BindTexture(gl.TEXTURE_2D, r.postFB.tex.image.gpuID())
 	calls++
 	gl.DrawElements(gl.TRIANGLES, screenInd, gl.UNSIGNED_INT, nil)
 
@@ -344,7 +359,10 @@ func (r *renderer) render(display displayRect) (calls int) {
 			continue
 		}
 		r.uiMesh.upload(v.vertices, v.elements, gl.STREAM_DRAW)
-		v.image.Use()
+		// Solid rectangles ignore their sampler. Keep a complete texture bound.
+		if v.image.gpuID() != 0 {
+			v.image.Use()
+		}
 		uiShader.loadUniforms(GetMatrix(v.transform), mgl32.Translate3D(0, 0, -10), r.projection)
 		uiShader.SetBool("u_solid", v.image.gpuID() == 0)
 		uiShader.SetVec4("u_colour", v.colour)
@@ -355,12 +373,18 @@ func (r *renderer) render(display displayRect) (calls int) {
 }
 
 type frameBuffer struct {
-	id     uint32
-	rbo    uint32
-	quad   uint32
+	id  uint32
+	rbo uint32
+
 	tex    Texture
 	width  int32
 	height int32
+}
+
+func checkFramebuffer() {
+	if status := gl.CheckFramebufferStatus(gl.FRAMEBUFFER); status != gl.FRAMEBUFFER_COMPLETE {
+		panic(fmt.Sprintf("engine: incomplete framebuffer %#x", status))
+	}
 }
 
 func newFrameBuffer(w, h int32) frameBuffer {
@@ -369,7 +393,7 @@ func newFrameBuffer(w, h int32) frameBuffer {
 	trackGPUCleanup(func() { gl.DeleteFramebuffers(1, &fbo) })
 	gl.BindFramebuffer(gl.FRAMEBUFFER, fbo)
 
-	tex := NewBlankTexture(float32(w), float32(h))
+	tex := newBlankTexture(float32(w), float32(h))
 
 	gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex.image.gpuID(), 0)
 
@@ -381,6 +405,7 @@ func newFrameBuffer(w, h int32) frameBuffer {
 	gl.RenderbufferStorage(gl.RENDERBUFFER, gl.DEPTH24_STENCIL8, w, h)
 	gl.FramebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_STENCIL_ATTACHMENT, gl.RENDERBUFFER, rbo)
 
+	checkFramebuffer()
 	// put the default buffer back
 	gl.BindFramebuffer(gl.FRAMEBUFFER, 0)
 
@@ -414,14 +439,14 @@ func screenQuadVAO() (uint32, uint32, int32) {
 func quad(width, height float32, uv mgl32.Vec4) ([]float32, []uint32) {
 	w2, h2 := width/2, height/2
 	return []float32{ // vertices
-		-w2, -h2, 0.0, uv[0], uv[2],
-		w2, -h2, 0.0, uv[1], uv[2],
-		w2, h2, 0.0, uv[1], uv[3],
-		-w2, h2, 0.0, uv[0], uv[3],
-	}, []uint32{ // indices
-		0, 1, 3,
-		1, 2, 3,
-	}
+			-w2, -h2, 0.0, uv[0], uv[2],
+			w2, -h2, 0.0, uv[1], uv[2],
+			w2, h2, 0.0, uv[1], uv[3],
+			-w2, h2, 0.0, uv[0], uv[3],
+		}, []uint32{ // indices
+			0, 1, 3,
+			1, 2, 3,
+		}
 }
 
 // returns vao, vbo, indices
@@ -531,6 +556,7 @@ func (e *gpuCleanupEntry) release() {
 
 func releaseGPU() {
 	watchedShaders = nil
+	shaderMap = nil
 	cleanup := gpuCleanup
 	gpuCleanup = nil
 	for i := len(cleanup) - 1; i >= 0; i-- {

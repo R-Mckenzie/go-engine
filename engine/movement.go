@@ -43,7 +43,13 @@ type Motion struct {
 // Only include other bodies in solids. A blocked axis loses its remainder.
 func (b *KinematicBody) Move(delta mgl32.Vec2, tiles *Tilemap, solids ...Solid) Motion {
 	m := Motion{Start: b.Bounds, Layer: b.Layer}
-	b.remainder = b.remainder.Add(delta)
+	next := b.remainder.Add(delta)
+	for _, v := range next {
+		if !finite(v) || math.Abs(float64(v)) >= float64(math.MaxInt) {
+			panic("engine: displacement outside integer range")
+		}
+	}
+	b.remainder = next
 	dx, blockedX := b.travel(0, tiles, solids)
 	b.Bounds.X += dx
 	dy, blockedY := b.travel(1, tiles, solids)

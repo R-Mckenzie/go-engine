@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"image"
+	"image/draw"
 	"os"
 
 	_ "image/png"
@@ -24,12 +25,7 @@ func NewImage(filepath string) (Image, error) {
 	if err != nil {
 		return Image{}, err
 	}
-	img, err := decodeImage(data)
-	if err == nil {
-		id := img.id
-		img.cleanup = trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
-	}
-	return img, err
+	return decodeImage(data)
 }
 
 func decodeImage(data []byte) (Image, error) {
@@ -38,8 +34,8 @@ func decodeImage(data []byte) (Image, error) {
 		return Image{}, err
 	}
 
-	w := img.Bounds().Max.X
-	h := img.Bounds().Max.Y
+	w := img.Bounds().Dx()
+	h := img.Bounds().Dy()
 
 	pixels := imagePixels(img)
 
@@ -51,37 +47,31 @@ func decodeImage(data []byte) (Image, error) {
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.REPEAT)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST)
-	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, int32(w), int32(h), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(pixels))
+	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, int32(w), int32(h), 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(pixels))
 	return Image{
-		id:     tex,
-		width:  float32(w),
-		height: float32(h),
+		id:      tex,
+		cleanup: textureCleanup(tex),
+		width:   float32(w),
+		height:  float32(h),
 	}, nil
 }
 
 func imagePixels(img image.Image) []byte {
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	pixels := make([]byte, w*h*4)
-	bIndex := 0
-	for y := 0; y < h; y++ {
-		for x := 0; x < w; x++ {
-			r, g, b, a := img.At(x, y).RGBA()
-			pixels[bIndex] = byte(r / 256)
-			bIndex++
-			pixels[bIndex] = byte(g / 256)
-			bIndex++
-			pixels[bIndex] = byte(b / 256)
-			bIndex++
-			pixels[bIndex] = byte(a / 256)
-			bIndex++
-		}
-	}
+	b := img.Bounds()
+	dst := image.NewNRGBA(image.Rect(0, 0, b.Dx(), b.Dy()))
+	draw.Draw(dst, dst.Bounds(), img, b.Min, draw.Src)
+	return dst.Pix
+}
 
-	return pixels
+func textureCleanup(id uint32) *gpuCleanupEntry {
+	return trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
 }
 
 // Keep the texture name stable for existing sprites, materials and atlas UVs.
 func (i Image) replacePixels(data []byte) error {
+	if i.gpuID() == 0 {
+		return fmt.Errorf("cannot update a released image")
+	}
 	img, _, err := image.Decode(bytes.NewReader(data))
 	if err != nil {
 		return err
@@ -96,11 +86,10 @@ func (i Image) replacePixels(data []byte) error {
 	return nil
 }
 
-func NewBlankImage(width, height float32) Image {
+func newBlankImage(width, height float32) Image {
 	var tex uint32
 	gl.GenTextures(1, &tex)
-	id := tex
-	trackGPUCleanup(func() { gl.DeleteTextures(1, &id) })
+
 	gl.BindTexture(gl.TEXTURE_2D, tex)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE)
@@ -109,11 +98,11 @@ func NewBlankImage(width, height float32) Image {
 	gl.TexImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, int32(width), int32(height), 0, gl.RGBA, gl.UNSIGNED_BYTE, nil)
 
 	return Image{
-		id:     tex,
-		width:  width,
-		height: height,
+		id:      tex,
+		cleanup: textureCleanup(tex),
+		width:   width,
+		height:  height,
 	}
-
 }
 
 func (t Image) Use() {
@@ -132,6 +121,8 @@ type Texture struct {
 	texCoords mgl32.Vec4 // {u min, u max, v min, v max}
 }
 
+// Deprecated: Load textures with [Assets.Texture] or [Scene2D.Sprite] instead.
+// NewTexture panics on error and cannot be released until shutdown.
 func NewTexture(filepath string) Texture {
 	img, err := NewImage(filepath)
 	if err != nil {
@@ -144,14 +135,17 @@ func NewTexture(filepath string) Texture {
 	}
 }
 
-func NewBlankTexture(width, height float32) Texture {
+func newBlankTexture(width, height float32) Texture {
 	return Texture{
-		image:     NewBlankImage(width, height),
+		image:     newBlankImage(width, height),
 		texCoords: mgl32.Vec4{0, 1, 0, 1},
 	}
 }
 
 func NewTextureFromAtlas(image Image, xOffset, yOffset, width, height float32, flipped bool) Texture {
+	if image.width <= 0 || image.height <= 0 {
+		panic("engine: invalid atlas dimensions")
+	}
 	umin := xOffset / image.width
 	umax := (xOffset + width) / image.width
 	vmin := yOffset / image.height

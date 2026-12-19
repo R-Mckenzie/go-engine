@@ -18,8 +18,7 @@ func combatScene(game *engine.Game, pressed func(int) bool) *engine.Scene2D {
 		if err := s.LoadMap("res/test.tmx"); err != nil {
 			return err
 		}
-		idleSheet := engine.Clip{FrameWidth: 32, FrameHeight: 32, FPS: 5}
-		idle, err := s.LoadClip("res/hero_idle.png", idleSheet)
+		idle, err := s.LoadClip("res/hero_idle.png", engine.Clip{FrameWidth: 32, FrameHeight: 32, FPS: 5})
 		if err != nil {
 			return err
 		}
@@ -27,23 +26,19 @@ func combatScene(game *engine.Game, pressed func(int) bool) *engine.Scene2D {
 		if err != nil {
 			return err
 		}
-		sound, err := game.SceneAssets.Sound("res/shot.mp3")
+		sound, err := s.Sound("res/shot.mp3")
 		if err != nil {
 			return err
 		}
-		hero, err := s.AnimatedSprite("res/hero_idle.png", idleSheet)
-		if err != nil {
-			return err
-		}
+		hero := s.SpawnClip(idle).At(230, 100)
+		hero.Play()
 		guard, err := s.Sprite("res/guard.png")
 		if err != nil {
 			return err
 		}
-		hero.At(230, 100)
 		guard.At(269, 100)
-		hero.Play()
 		s.Camera.SetZoom(4)
-		s.Camera.Follow([2]float32{250, 100}, -1, -1)
+		s.Camera.Follow(engine.Vec2{250, 100}, -1, -1)
 		s.Environment = engine.Dusk()
 		s.Light(engine.Lantern()).At(250, 100)
 
@@ -69,8 +64,7 @@ func combatScene(game *engine.Game, pressed func(int) bool) *engine.Scene2D {
 		}
 		hero.OnComplete = func() {
 			attacking = false
-			hero.SetClip(idle)
-			hero.Play()
+			hero.PlayClip(idle)
 		}
 		s.OnInput = func() {
 			if pressed(engine.KeyP) {
@@ -98,8 +92,7 @@ func combatScene(game *engine.Game, pressed func(int) bool) *engine.Scene2D {
 		s.OnUpdate = func(time.Duration) {
 			if !attacking && pressed(engine.KeySpace) {
 				attacking = true
-				hero.SetClip(attack)
-				hero.PlayOnce()
+				hero.PlayClipOnce(attack)
 			}
 		}
 		s.OnHUD = func() {
@@ -113,8 +106,8 @@ func combatScene(game *engine.Game, pressed func(int) bool) *engine.Scene2D {
 			if s.Paused {
 				title = "Paused"
 			}
-			ink := engine.Hex(0xffe6ab).Vec4(1)
-			panel := engine.Hex(0x11111e).Vec4(0.88)
+			ink := engine.HexAlpha(0xffe6ab, 1)
+			panel := engine.HexAlpha(0x11111e, 0.88)
 			engine.UI.Rect(374, 32, 212, 56, panel)
 			engine.UI.Rect(170, 508, 620, 104, panel)
 			engine.UI.CenterLabel(title, 480, 60, 32, ink)

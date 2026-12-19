@@ -52,7 +52,8 @@ func configPath(name string) (string, error) {
 	return filepath.Join(dir, "go-engine", name), nil
 }
 
-// Replace the previous slot only after the complete file has been closed.
+// Sync file contents before replacement. A power loss can still roll back
+// the directory entry. Unknown JSON fields are tolerated for compatibility.
 func writeSave(path string, data saveGame) error { return writeJSON(path, data) }
 
 func writeJSON(path string, data any) error {
@@ -66,6 +67,9 @@ func writeJSON(path string, data any) error {
 	}
 	defer os.Remove(f.Name())
 	err = json.NewEncoder(f).Encode(data)
+	if err == nil {
+		err = f.Sync()
+	}
 	closeErr := f.Close()
 	if err != nil {
 		return err

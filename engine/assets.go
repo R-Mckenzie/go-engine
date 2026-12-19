@@ -3,9 +3,10 @@ package engine
 import (
 	"fmt"
 	"io/fs"
+	"path"
+	"strings"
 
 	"github.com/faiface/beep"
-	"github.com/go-gl/gl/v4.1-core/gl"
 	"github.com/go-gl/mathgl/mgl32"
 )
 
@@ -13,6 +14,7 @@ import (
 // Images, textures, fonts and sounds are valid only until Unload.
 type Assets struct {
 	files       fs.FS
+	decodeImage func([]byte) (Image, error)
 	edits       fs.FS
 	watches     []assetWatch
 	images      map[string]Image
@@ -25,6 +27,7 @@ type Assets struct {
 func NewAssets(files fs.FS) *Assets {
 	return &Assets{
 		files:       files,
+		decodeImage: decodeImage,
 		images:      make(map[string]Image),
 		missingMaps: make(map[string]bool),
 		fonts:       make(map[string]*Font),
@@ -52,10 +55,10 @@ func cached[T any](cache map[string]T, files fs.FS, name string, decode func([]b
 
 func (a *Assets) Image(name string) (Image, error) {
 	if a.edits == nil {
-		return cached(a.images, a.files, name, decodeImage)
+		return cached(a.images, a.files, name, a.decodeImage)
 	}
 	return cached(a.images, a.files, name, func(data []byte) (Image, error) {
-		img, err := decodeImage(data)
+		img, err := a.decodeImage(data)
 		if err == nil {
 			a.watch(name, data, img.replacePixels)
 		}
@@ -86,8 +89,17 @@ func (a *Assets) Music(name string) (*Sound, error) {
 		return track, nil
 	}
 	files := a.files
-	if _, err := fs.Stat(files, name); err != nil {
+	info, err := fs.Stat(files, name)
+	if err != nil {
 		return nil, err
+	}
+	if info.IsDir() {
+		return nil, fmt.Errorf("music %q is a directory", name)
+	}
+	switch strings.ToLower(path.Ext(name)) {
+	case ".wav", ".mp3":
+	default:
+		return nil, fmt.Errorf("unsupported music format %q", name)
 	}
 	track := &Sound{open: func() (beep.StreamSeekCloser, beep.Format, error) { return openMusic(files, name) }}
 	a.music[name] = track
@@ -100,11 +112,11 @@ func (a *Assets) Len() int { return len(a.images) + len(a.fonts) + len(a.sounds)
 // Unload releases all cached assets. The cache can be reused.
 func (a *Assets) Unload() {
 	for _, img := range a.images {
-		gl.DeleteTextures(1, &img.id)
+		img.cleanup.release()
 	}
 	for _, font := range a.fonts {
 		for _, atlas := range font.atlas {
-			gl.DeleteTextures(1, &atlas.id)
+			atlas.cleanup.release()
 		}
 		*font = Font{}
 	}

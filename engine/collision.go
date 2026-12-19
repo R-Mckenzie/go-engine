@@ -16,6 +16,15 @@ func NewCollider(width, height, x, y int) Collider {
 	}
 }
 
+// Width returns the collider width in world pixels.
+func (c Collider) Width() int { return c.width }
+
+// Height returns the collider height in world pixels.
+func (c Collider) Height() int { return c.height }
+
+// Size returns the collider width and height in world pixels.
+func (c Collider) Size() (int, int) { return c.width, c.height }
+
 // Center returns the pixel coordinates used by NewCollider and SetPos.
 func (c Collider) Center() (int, int) { return c.X + c.width/2, c.Y + c.height/2 }
 
@@ -57,7 +66,7 @@ func CollidesMapCollider(t Tilemap, c Collider) bool {
 	}
 	for y := c.Y / t.tileSize; y <= (c.Y+c.height-1)/t.tileSize; y++ {
 		for x := c.X / t.tileSize; x <= (c.X+c.width-1)/t.tileSize; x++ {
-			if t.collision[y*t.width+x] != -1 {
+			if y*t.width+x >= len(t.collision) || t.collision[y*t.width+x] != -1 {
 				return true
 			}
 		}

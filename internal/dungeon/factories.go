@@ -3,11 +3,17 @@ package dungeon
 import (
 	"fmt"
 
+	"path"
+	"strings"
+
 	"github.com/R-Mckenzie/go-engine/engine"
 )
 
 func (s *room) factories() engine.ObjectFactories {
 	makeGuard := func(o engine.MapObject) (engine.Entity, error) {
+		if s.game == nil {
+			return nil, fmt.Errorf("guard requires game assets")
+		}
 		art := "res/guard"
 		size := float32(56)
 		if o.Class == "Warden" {
@@ -32,6 +38,9 @@ func (s *room) factories() engine.ObjectFactories {
 	return engine.ObjectFactories{
 		"Guard": makeGuard, "Warden": makeGuard,
 		"Torch": func(o engine.MapObject) (engine.Entity, error) {
+			if s.torch == nil {
+				return nil, fmt.Errorf("missing torch prefab")
+			}
 			s.fire = s.torch.Sound
 			return s.torch.Factory(o)
 		},
@@ -42,13 +51,17 @@ func (s *room) factories() engine.ObjectFactories {
 			if o.Name == "" {
 				return nil, fmt.Errorf("pickup requires a name")
 			}
-			texture, err := s.game.Assets.Texture(o.Properties.GetString("texture"))
+			if s.game == nil {
+				return nil, fmt.Errorf("pickup requires game assets")
+			}
+			name := o.Properties.GetString("texture")
+			texture, err := s.game.Assets.Texture(name)
 			if err != nil {
 				return nil, err
 			}
 			sprite := engine.NewSprite(float32(o.Width), float32(o.Height), float32(o.X), float32(o.Y), 10, texture, nil)
 			sprite.SetEmission(&texture, 0.55)
-			return &pickup{name: o.Name, inventory: s.inventory, player: &s.player, sprite: sprite}, nil
+			return &pickup{normalPath: strings.TrimSuffix(name, path.Ext(name)) + "_n.png", name: o.Name, inventory: s.inventory, player: &s.player, sprite: sprite}, nil
 		},
 		"Door": func(o engine.MapObject) (engine.Entity, error) {
 			if o.Width <= 0 || o.Height <= 0 {

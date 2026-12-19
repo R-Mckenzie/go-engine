@@ -23,6 +23,8 @@ func TestScene2DFilesystems(t *testing.T) {
 				return err
 			}
 			if !lit {
+				// Compare the atlas samples before bloom spreads emission to neighbours.
+				s.Bloom = engine.BloomSettings{}
 				if opts.Emission != "" {
 					s.Environment = engine.Environment{Exposure: 2}
 				}

@@ -13,6 +13,25 @@ type MoveActions struct {
 	Left, Right, Up, Down string
 }
 
+// DefaultMoveActions binds WASD, arrow keys and gamepad directions to standard
+// movement action names on [Input] and returns the configured [MoveActions].
+func DefaultMoveActions() MoveActions {
+	m := MoveActions{Left: "moveLeft", Right: "moveRight", Up: "moveUp", Down: "moveDown"}
+	m.BindDefaults()
+	return m
+}
+
+// BindDefaults binds WASD, arrow keys and gamepad directions to a's action names on [Input].
+func (a MoveActions) BindDefaults() {
+	if Input == nil {
+		return
+	}
+	Input.Bind(a.Left, KeyA, KeyLeft, PadLeft)
+	Input.Bind(a.Right, KeyD, KeyRight, PadRight)
+	Input.Bind(a.Up, KeyW, KeyUp, PadUp)
+	Input.Bind(a.Down, KeyS, KeyDown, PadDown)
+}
+
 // Direction returns digital axes for Character.Walk. Bind keyboard and gamepad
 // controls to the same action names to share a movement controller.
 func (a MoveActions) Direction() mgl32.Vec2 {
@@ -79,6 +98,19 @@ func (s *Scene2D) hasClip(clip *SpriteClip) bool {
 	}
 	return false
 }
+
+func (c *Character) managedSprite() *ManagedSprite {
+	if c == nil {
+		return nil
+	}
+	return c.Sprite
+}
+
+// Position returns the world-space centre of the character's sprite.
+func (c *Character) Position() Vec2 { return c.Sprite.Position() }
+
+// Remove unregisters the character's sprite from the scene.
+func (c *Character) Remove() { c.Sprite.Remove() }
 
 // At teleports the sprite center and clears fractional movement.
 func (c *Character) At(x, y int) {

@@ -26,7 +26,7 @@ func (a *Assets) material(name string, diffuse Image, opts MaterialOptions) (mat
 		optional := file == ""
 		if optional {
 			file = stem + suffix
-			if opts.NoDiscovery || a.missingMaps[file] {
+			if opts.NoDiscovery || (a.edits == nil && a.missingMaps[file]) {
 				return nil, nil
 			}
 		}

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"time"
 
 	"github.com/R-Mckenzie/go-engine/engine"
@@ -17,11 +16,11 @@ type mapScene struct {
 func newMap(game *engine.Game) engine.Scene {
 	hall, err := game.Assets.LoadTilemap("res/test.tmx", "res/atlas.png", "", 1)
 	if err != nil {
-		log.Fatal(err)
+		panic(err)
 	}
 	start, err := hall.Objects.SpawnPoint("start")
 	if err != nil {
-		log.Fatal(err)
+		panic(err)
 	}
 	return &mapScene{hall: hall, spawn: mgl32.Vec2{float32(start.X), float32(start.Y)}}
 }

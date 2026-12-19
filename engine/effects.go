@@ -32,6 +32,9 @@ func (t Tween) Value() float32 {
 type CameraShake struct{ amplitude Tween }
 
 func (s *CameraShake) Kick(pixels float32, duration time.Duration) {
+	if !finite(pixels) || pixels <= 0 || duration <= 0 {
+		return
+	}
 	s.amplitude = Tween{From: max(pixels, s.amplitude.Value()), Duration: duration}
 }
 
@@ -79,6 +82,9 @@ func (s *Sparks) add(origin mgl32.Vec2, i int, angle float64) {
 func (s *Sparks) Update(dt time.Duration) { s.advanceParticles(dt, 520) }
 
 func (s *Sparks) advanceParticles(dt time.Duration, gravity float32) {
+	if dt <= 0 {
+		return
+	}
 	seconds := float32(dt.Seconds())
 	live := s.live[:0]
 	for _, p := range s.live {
@@ -99,6 +105,7 @@ func (s *Sparks) Draw(camera Camera2D, colour mgl32.Vec4) {
 		return
 	}
 	b := &s.batch
+	b.reusable = true
 	b.vertices = b.vertices[:0]
 	b.elements = b.elements[:0]
 	b.transform = NewTransform(0, 0, 8)
@@ -173,9 +180,17 @@ func (m *ManagedSprite) emitter() *emitter {
 	return m.particles
 }
 
-// Burst releases gold sparks at the current sprite centre. Scene2D draws
-// them behind the HUD. Caller-owned sprites use DrawSparks in a UI pass.
+var defaultSparkColour = Color{1, 0.81, 0.26, 1}
+
+// Burst releases sparks at the current sprite centre using SparkColour (gold by default).
+// Scene2D draws them behind the HUD. Caller-owned sprites use DrawSparks in a UI pass.
 func (m *ManagedSprite) Burst(count int) { m.emitter().Burst(m.position, count) }
+
+// BurstColour sets SparkColour and releases sparks at the current sprite centre.
+func (m *ManagedSprite) BurstColour(count int, colour Color) {
+	m.SparkColour = colour
+	m.Burst(count)
+}
 
 // Emit replaces the continuous rate in sparks per second, capped at MaxSparks.
 // Zero stops new births and lets existing sparks finish.
@@ -193,7 +208,11 @@ func (m *ManagedSprite) CancelSparks() { m.particles = nil }
 // DrawSparks draws particles for a caller-owned sprite before HUD text.
 func (m *ManagedSprite) DrawSparks(camera Camera2D) {
 	if m.particles != nil {
-		m.particles.Draw(camera, mgl32.Vec4{1, 0.81, 0.26, 1})
+		colour := m.SparkColour
+		if colour == (Color{}) {
+			colour = defaultSparkColour
+		}
+		m.particles.Draw(camera, colour)
 	}
 }
 

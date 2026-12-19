@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"image"
 	"io"
 	"io/fs"
 	"time"
@@ -17,7 +18,10 @@ func decodeDefinition(data []byte, name string, dst any) error {
 	if err := dec.Decode(dst); err != nil {
 		return fmt.Errorf("%s: %w", name, err)
 	}
-	if dec.Decode(new(any)) != io.EOF {
+	if err := dec.Decode(new(any)); err != io.EOF {
+		if err != nil {
+			return fmt.Errorf("%s: unexpected trailing data: %w", name, err)
+		}
 		return fmt.Errorf("%s: unexpected trailing data", name)
 	}
 	return nil
@@ -54,7 +58,7 @@ func (s *Scene2D) LoadCharacter(name string) (*Character, error) {
 	}
 	c, err := s.buildCharacter(name, d)
 	if err == nil && s.assets.edits != nil {
-		s.assets.watch(name, data, func(data []byte) error {
+		watch := s.assets.watch(name, data, func(data []byte) error {
 			var next characterDefinition
 			if err := decodeDefinition(data, name, &next); err != nil {
 				return err
@@ -63,15 +67,14 @@ func (s *Scene2D) LoadCharacter(name string) (*Character, error) {
 				return fmt.Errorf("changing image or material paths requires a restart")
 			}
 			// Validate with the normal constructors without registering another live actor.
-			preview := Scene2D{assets: s.assets}
+			preview := Scene2D{assets: s.assets, clips: s.clips}
 			fresh, err := preview.buildCharacter(name, next)
 			if err != nil {
 				return err
 			}
+			x, y := c.Body.Bounds.Center()
+			c.Body.Bounds = fresh.Body.Bounds.SetPos(x, y-c.opts.FootOffset+next.FootOffset)
 			c.opts = fresh.opts
-			c.Body.Bounds = fresh.Body.Bounds
-			pos := c.Sprite.Position()
-			c.At(int(pos.X()), int(pos.Y()))
 			c.Sprite.SortOffset = float32(next.FootOffset)
 			clip := c.opts.Idle
 			if c.running {
@@ -81,6 +84,7 @@ func (s *Scene2D) LoadCharacter(name string) (*Character, error) {
 			c.Sprite.Play()
 			return nil
 		})
+		watch.owner = c.Sprite.handle
 	}
 	return c, err
 }
@@ -119,6 +123,19 @@ type prefabDefinition struct {
 	Light     *struct{ Radius, Intensity, Height, Flicker float32 }
 	Embers    int
 	Sound     string
+}
+
+// ValidatePrefab checks a manifest, image dimensions, material references
+// and audio without creating GPU resources or starting playback.
+func ValidatePrefab(files fs.FS, name string) error {
+	a := NewAssets(files)
+	defer a.Unload()
+	a.decodeImage = func(data []byte) (Image, error) {
+		cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
+		return Image{width: float32(cfg.Width), height: float32(cfg.Height)}, err
+	}
+	_, err := a.LoadPrefab(name)
+	return err
 }
 
 // LoadPrefab reads a looping sprite definition from the asset filesystem.
@@ -205,6 +222,9 @@ type prefabInstance struct {
 // Factory is an ObjectFactories constructor. A Tiled color property
 // overrides the light and ember colour for this instance only.
 func (p *Prefab) Factory(o MapObject) (Entity, error) {
+	if p == nil || p.clip == nil {
+		return nil, fmt.Errorf("prefab requires a loaded clip")
+	}
 	var override *mgl32.Vec4
 	for _, prop := range o.Properties {
 		if prop.Name != "color" {
@@ -264,6 +284,15 @@ func (v *prefabInstance) Draw() {
 		v.light.Draw()
 	}
 }
+func (v *prefabInstance) clearPlayback() {
+	if v.sprite != nil {
+		v.sprite.clearPlayback()
+	}
+	if v.embers != nil {
+		v.embers.particles.Cancel()
+	}
+}
+
 func (v *prefabInstance) DrawSparks(view Camera2D) {
 	if v.embers != nil {
 		v.embers.DrawSparks(view)

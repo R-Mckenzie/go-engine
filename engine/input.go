@@ -5,21 +5,24 @@ import (
 	"github.com/go-gl/mathgl/mgl32"
 )
 
-type input struct {
+// InputState tracks keyboard, mouse, gamepad and named action input.
+// Read one-shot edges (KeyOnce, ActionOnce, MousePressPosition) during Update.
+type InputState struct {
 	presses                    [3]mgl32.Vec2
 	actions                    map[string]*actionBinding
 	window                     *window
 	keysDown, keysOnce, keysUp [KeyLast + 1]bool
 	// Immediate-mode UI consumes clicks and text once per draw, independently of simulation ticks.
-	clicked   bool
-	textInput []rune
-	focused   *string
-	fields    []textField
+	stickActive bool
+	clicked     bool
+	textInput   []rune
+	focused     *string
+	fields      []textField
 }
 
-func initInput() *input { return &input{} }
+func initInput() *InputState { return &InputState{} }
 
-func (i *input) event(key int, action glfw.Action) {
+func (i *InputState) event(key int, action glfw.Action) {
 	if key < 0 || key > KeyLast {
 		return
 	}
@@ -44,7 +47,7 @@ func (i *input) event(key int, action glfw.Action) {
 }
 
 // Hit-test the last drawn fields during polling, before the next game update.
-func (i *input) focusAt(pos mgl32.Vec2) {
+func (i *InputState) focusAt(pos mgl32.Vec2) {
 	i.focused = nil
 	for _, field := range i.fields {
 		if field.contains(pos) {
@@ -60,7 +63,7 @@ func (i *input) focusAt(pos mgl32.Vec2) {
 	i.textInput = i.textInput[:0]
 }
 
-func (i *input) setWindow(w *window) {
+func (i *InputState) setWindow(w *window) {
 	i.window = w
 	w.win.SetMouseButtonCallback(func(_ *glfw.Window, b glfw.MouseButton, a glfw.Action, _ glfw.ModifierKey) {
 		if b >= 0 && b <= glfw.MouseButtonMiddle {
@@ -85,7 +88,7 @@ func (i *input) setWindow(w *window) {
 	})
 }
 
-func (i *input) mouseButton(b glfw.MouseButton, a glfw.Action, pos mgl32.Vec2, inside bool) {
+func (i *InputState) mouseButton(b glfw.MouseButton, a glfw.Action, pos mgl32.Vec2, inside bool) {
 	if a == glfw.Press {
 		if !inside {
 			return
@@ -99,17 +102,17 @@ func (i *input) mouseButton(b glfw.MouseButton, a glfw.Action, pos mgl32.Vec2, i
 	i.event(MouseLeft+int(b), a)
 }
 
-func (i *input) loseFocus() {
-	*i = input{window: i.window, actions: i.actions}
+func (i *InputState) loseFocus() {
+	*i = InputState{window: i.window, actions: i.actions}
 	i.resetActions(false)
 }
 
-func (i *input) KeyDown(k int) bool { return k >= 0 && k <= KeyLast && i.keysDown[k] }
-func (i *input) KeyOnce(k int) bool { return k >= 0 && k <= KeyLast && i.keysOnce[k] }
-func (i *input) KeyUp(k int) bool   { return k >= 0 && k <= KeyLast && i.keysUp[k] }
+func (i *InputState) KeyDown(k int) bool { return k >= 0 && k <= KeyLast && i.keysDown[k] }
+func (i *InputState) KeyOnce(k int) bool { return k >= 0 && k <= KeyLast && i.keysOnce[k] }
+func (i *InputState) KeyUp(k int) bool   { return k >= 0 && k <= KeyLast && i.keysUp[k] }
 
 // MousePressPosition returns the logical position of a button press this tick.
-func (i *input) MousePressPosition(button int) (mgl32.Vec2, bool) {
+func (i *InputState) MousePressPosition(button int) (mgl32.Vec2, bool) {
 	if button < MouseLeft || button > MouseMiddle || !i.KeyOnce(button) {
 		return mgl32.Vec2{}, false
 	}
@@ -117,20 +120,20 @@ func (i *input) MousePressPosition(button int) (mgl32.Vec2, bool) {
 }
 
 // MousePosition returns unclamped logical coordinates. Use Pointer to check bounds.
-func (i *input) MousePosition() mgl32.Vec2 {
+func (i *InputState) MousePosition() mgl32.Vec2 {
 	pos, _ := i.Pointer()
 	return pos
 }
 
 // Pointer returns logical screen coordinates and whether the cursor is inside
 // the game image. Presses in the surrounding bars are ignored.
-func (i *input) Pointer() (mgl32.Vec2, bool) {
+func (i *InputState) Pointer() (mgl32.Vec2, bool) {
 	x, y := i.window.win.GetCursorPos()
 	w, h := i.window.win.GetSize()
 	return i.window.display().pointer(x, y, w, h)
 }
 
-func (i *input) endTick() {
+func (i *InputState) endTick() {
 	clear(i.keysOnce[:])
 	clear(i.keysUp[:])
 	for _, a := range i.actions {
@@ -138,12 +141,12 @@ func (i *input) endTick() {
 		a.mouse = actionEdges{}
 	}
 }
-func (i *input) beginFrame() {
+func (i *InputState) beginFrame() {
 	clear(i.fields)
 	i.fields = i.fields[:0]
 }
 
-func (i *input) endFrame() {
+func (i *InputState) endFrame() {
 	if i.focused != nil {
 		found := false
 		for _, field := range i.fields {
@@ -289,133 +292,3 @@ const (
 	MouseRight  = MouseLeft + 1
 	MouseMiddle = MouseLeft + 2
 )
-
-var mouseNames = map[int]string{
-	MouseLeft:   "LMB",
-	MouseRight:  "RMB",
-	MouseMiddle: "MMB",
-}
-
-var buttonNames = map[int]string{
-	KeyUnknown:      "Unknown",
-	KeySpace:        "Space",
-	KeyApostrophe:   "Apostrophe",
-	KeyComma:        "Comma",
-	KeyMinus:        "Minus",
-	KeyPeriod:       "Period",
-	KeySlash:        "Slash",
-	Key0:            "0",
-	Key1:            "1",
-	Key2:            "2",
-	Key3:            "3",
-	Key4:            "4",
-	Key5:            "5",
-	Key6:            "6",
-	Key7:            "7",
-	Key8:            "8",
-	Key9:            "9",
-	KeySemicolon:    "Semicolon",
-	KeyEqual:        "Equal",
-	KeyA:            "A",
-	KeyB:            "B",
-	KeyC:            "C",
-	KeyD:            "D",
-	KeyE:            "E",
-	KeyF:            "F",
-	KeyG:            "G",
-	KeyH:            "H",
-	KeyI:            "I",
-	KeyJ:            "J",
-	KeyK:            "K",
-	KeyL:            "L",
-	KeyM:            "M",
-	KeyN:            "N",
-	KeyO:            "O",
-	KeyP:            "P",
-	KeyQ:            "Q",
-	KeyR:            "R",
-	KeyS:            "S",
-	KeyT:            "T",
-	KeyU:            "U",
-	KeyV:            "V",
-	KeyW:            "W",
-	KeyX:            "X",
-	KeyY:            "Y",
-	KeyZ:            "Z",
-	KeyLeftBracket:  "LeftBracket",
-	KeyBackslash:    "Backslash",
-	KeyRightBracket: "RightBracket",
-	KeyGraveAccent:  "GraveAccent",
-	KeyWorld1:       "World1",
-	KeyWorld2:       "World2",
-	KeyEscape:       "Escape",
-	KeyEnter:        "Enter",
-	KeyTab:          "Tab",
-	KeyBackspace:    "Backspace",
-	KeyInsert:       "Insert",
-	KeyDelete:       "Delete",
-	KeyRight:        "Right",
-	KeyLeft:         "Left",
-	KeyDown:         "Down",
-	KeyUp:           "Up",
-	KeyPageUp:       "PageUp",
-	KeyPageDown:     "PageDown",
-	KeyHome:         "Home",
-	KeyEnd:          "End",
-	KeyCapsLock:     "CapsLock",
-	KeyScrollLock:   "ScrollLock",
-	KeyNumLock:      "NumLock",
-	KeyPrintScreen:  "PrintScreen",
-	KeyPause:        "Pause",
-	KeyF1:           "F1",
-	KeyF2:           "F2",
-	KeyF3:           "F3",
-	KeyF4:           "F4",
-	KeyF5:           "F5",
-	KeyF6:           "F6",
-	KeyF7:           "F7",
-	KeyF8:           "F8",
-	KeyF9:           "F9",
-	KeyF10:          "F10",
-	KeyF11:          "F11",
-	KeyF12:          "F12",
-	KeyF13:          "F13",
-	KeyF14:          "F14",
-	KeyF15:          "F15",
-	KeyF16:          "F16",
-	KeyF17:          "F17",
-	KeyF18:          "F18",
-	KeyF19:          "F19",
-	KeyF20:          "F20",
-	KeyF21:          "F21",
-	KeyF22:          "F22",
-	KeyF23:          "F23",
-	KeyF24:          "F24",
-	KeyF25:          "F25",
-	KeyKP0:          "KP0",
-	KeyKP1:          "KP1",
-	KeyKP2:          "KP2",
-	KeyKP3:          "KP3",
-	KeyKP4:          "KP4",
-	KeyKP5:          "KP5",
-	KeyKP6:          "KP6",
-	KeyKP7:          "KP7",
-	KeyKP8:          "KP8",
-	KeyKP9:          "KP9",
-	KeyKPDecimal:    "KPDecimal",
-	KeyKPDivide:     "KPDivide",
-	KeyKPMultiply:   "KPMultiply",
-	KeyKPSubtract:   "KPSubtract",
-	KeyKPAdd:        "KPAdd",
-	KeyKPEnter:      "KPEnter",
-	KeyKPEqual:      "KPEqual",
-	KeyLeftShift:    "LeftShift",
-	KeyLeftControl:  "LeftControl",
-	KeyLeftAlt:      "LeftAlt",
-	KeyLeftSuper:    "LeftSuper",
-	KeyRightShift:   "RightShift",
-	KeyRightControl: "RightControl",
-	KeyRightAlt:     "RightAlt",
-	KeyRightSuper:   "RightSuper",
-	KeyMenu:         "Menu",
-}

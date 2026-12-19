@@ -62,6 +62,45 @@ func (t UITheme) Style(selected, hovered, disabled bool) UIStyle {
 }
 
 // RegionIn uses the same logical bounds for pointer input as for layout.
-func (ui *ui) RegionIn(r UIRect) (hovered, clicked bool) {
+func (ui *UIContext) RegionIn(r UIRect) (hovered, clicked bool) {
 	return ui.Region(r.X, r.Y, r.W, r.H)
+}
+
+// RectIn draws a solid rectangle matching r in logical screen pixels.
+func (ui *UIContext) RectIn(r UIRect, colour Color) {
+	ui.Rect(r.X, r.Y, r.W, r.H, colour)
+}
+
+// CenterLabelIn draws label centered inside r.
+func (ui *UIContext) CenterLabelIn(r UIRect, label string, size int, colour Color) {
+	ui.CenterLabel(label, r.X+r.W/2, r.Y+r.H/2, size, colour)
+}
+
+// ButtonIn draws a themed button inside r and reports whether it was clicked.
+func (ui *UIContext) ButtonIn(r UIRect, label string, fontSize int, theme UITheme) bool {
+	hovered, clicked := ui.RegionIn(r)
+	style := theme.Style(false, hovered, false)
+	ui.RectIn(r, style.Background)
+	ui.CenterLabelIn(r, label, fontSize, style.Text)
+	return clicked
+}
+
+// CheckboxIn draws a themed toggle inside r, flipping *val on click, and reports
+// whether it was clicked.
+func (ui *UIContext) CheckboxIn(r UIRect, label string, val *bool, fontSize int, theme UITheme) bool {
+	hovered, clicked := ui.RegionIn(r)
+	if clicked && val != nil {
+		*val = !*val
+	}
+	checked := val != nil && *val
+	style := theme.Style(checked, hovered, false)
+	ui.RectIn(r, style.Background)
+	mark := "[ ] "
+	if checked {
+		mark = "[x] "
+	}
+	text := mark + label
+	size := ui.Measure(text, fontSize)
+	ui.Label(text, r.X+8, r.Y+(r.H-size.Y())/2, fontSize, style.Text)
+	return clicked
 }

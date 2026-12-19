@@ -136,16 +136,17 @@ start at the asset filesystem root. Place the sprite centre with
 `hero.At(x, y)` on a clear tile. The 14 × 8 collider sits 10 world pixels
 below that centre, independent of sprite scale.
 
-Bind keys and gamepad buttons to the names in `engine.MoveActions`. In
-`s.OnUpdate`, call `hero.Walk(move.Direction(), dt)` once per tick. You can
-also pass a direction from your own controller. Walking normalises diagonal
-input, slides along walls and returns an `engine.Motion` for trigger checks.
-Zero input returns the hero to idle. Use `hero.Sprite` to attach a light.
+Use `engine.DefaultMoveActions()` to bind WASD, arrow keys and gamepad directions
+in one call, or bind custom names on `engine.MoveActions`. In `s.OnUpdate`, call
+`hero.Walk(move.Direction(), dt)` once per tick. You can also pass a direction
+from your own controller. Walking normalises diagonal input, slides along walls
+and returns an `engine.Motion` for trigger checks. Zero input returns the hero
+to idle. Both `s.Track` and `lamp.AttachTo` accept `hero` directly.
 
 ```go
 s.Camera.SetZoom(2)
 s.Camera.PixelSnap = true
-s.Track(hero.Sprite, 90*time.Millisecond)
+s.Track(hero, 90*time.Millisecond)
 ```
 
 Tracking centres the camera immediately within the map bounds. After each
@@ -394,6 +395,8 @@ or Space to switch off ambient light.
 ## Lighting inspector
 
 Run `go run ./examples -inspect-light showcase` from the repository root.
+In your own game, import `github.com/R-Mckenzie/go-engine/engine/lightinspect`
+and call `lightinspect.Open(s, lamp)` inside your scene setup.
 Add `-watch-assets` before `showcase` to preview sprite edits at the same time.
 Movement stays active while the panel is open.
 
@@ -412,7 +415,7 @@ or export. Paste the printed statements into a scene setup after loading
 setup to avoid spawning a second light. The export includes the sprite
 attachment and offset. It leaves your source files untouched.
 
-The [restart test](../internal/lightinspect/inspector_test.go) compiles the exported settings
+The [restart test](../engine/lightinspect/inspector_test.go) compiles the exported settings
 in a fresh process and compares the rendered pixels at the same simulation tick.
 
 ## Live asset editing
@@ -514,8 +517,10 @@ Both start at 100% each session. Muting keeps playback moving. Press O during
 play to hold the current music position, or M to restart from the beginning
 next time you press P.
 
-Use `game.Assets.Music(path)` for a shared MP3 or WAV track. Call `Loop(-1)`
-to open a seekable file and decode as it plays. `PauseLoop()` preserves the
-stream and `StopLoop()` closes it. Use `Sound(path)` for buffered effects.
+Use `s.Sound(path)` / `s.Music(path)` in a `Scene2D`, or `game.Assets.Music(path)`
+for a shared MP3 or WAV track. `Play(volume)` and `Loop(volume)` use linear
+gain (`0` is silent, `1` is full volume). `Loop(0.5)` opens a seekable file
+and decodes at half volume as it plays. `PauseLoop()` preserves the stream and
+`StopLoop()` closes it. Use `Sound(path)` for buffered effects.
 `engine.MusicVolume.Set(50)` and `engine.EffectsVolume.Set(50)` apply half
 gain to current and future playback in each group.

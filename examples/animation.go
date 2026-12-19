@@ -1,7 +1,6 @@
 package main
 
 import (
-	"log"
 	"time"
 
 	"github.com/R-Mckenzie/go-engine/engine"
@@ -16,7 +15,7 @@ type animationScene struct {
 func newAnimation(game *engine.Game) engine.Scene {
 	sheet, err := game.Assets.Image("res/3 Dude_Monster/Dude_Monster_Run_6.png")
 	if err != nil {
-		log.Fatal(err)
+		panic(err)
 	}
 	// Six 32x32 cells in one row, played at eight frames per second.
 	run := engine.NewAnimation(sheet, 8, 6, 1, 32, 32, false)

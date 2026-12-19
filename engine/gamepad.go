@@ -8,6 +8,10 @@ const (
 	PadB           = PadA + int(glfw.ButtonB)
 	PadX           = PadA + int(glfw.ButtonX)
 	PadY           = PadA + int(glfw.ButtonY)
+	PadBack        = PadA + int(glfw.ButtonBack)
+	PadGuide       = PadA + int(glfw.ButtonGuide)
+	PadLeftThumb   = PadA + int(glfw.ButtonLeftThumb)
+	PadRightThumb  = PadA + int(glfw.ButtonRightThumb)
 	PadStart       = PadA + int(glfw.ButtonStart)
 	PadLeftBumper  = PadA + int(glfw.ButtonLeftBumper)
 	PadRightBumper = PadA + int(glfw.ButtonRightBumper)
@@ -17,7 +21,7 @@ const (
 	PadRight       = PadA + int(glfw.ButtonDpadRight)
 )
 
-func (i *input) pollGamepad() {
+func (i *InputState) pollGamepad() {
 	if i.window.win.GetAttrib(glfw.Focused) == glfw.False {
 		return
 	}
@@ -30,12 +34,24 @@ func (i *input) pollGamepad() {
 	i.updateGamepad(nil)
 }
 
-func (i *input) updateGamepad(state *glfw.GamepadState) {
+func (i *InputState) updateGamepad(state *glfw.GamepadState) {
 	var buttons [glfw.ButtonLast + 1]glfw.Action
-	if state != nil {
+	if state == nil {
+		i.stickActive = false
+	} else {
 		buttons = state.Buttons
 		x, y := state.Axes[glfw.AxisLeftX], state.Axes[glfw.AxisLeftY]
-		const threshold = 0.5
+		// Use a radial deadzone and separate engage/release thresholds.
+		threshold := float32(.5)
+		if i.stickActive {
+			threshold = .4
+		}
+		i.stickActive = x*x+y*y > threshold*threshold
+		if !i.stickActive {
+			x, y = 0, 0
+		}
+		// Eight equal directional sectors, split at tan(22.5 degrees).
+		threshold = max(abs32(x), abs32(y)) * .4142
 		if x < -threshold {
 			buttons[glfw.ButtonDpadLeft] = glfw.Press
 		}

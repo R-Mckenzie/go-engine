@@ -106,4 +106,9 @@ func TestSparkViewport(t *testing.T) {
 	if len(r.uiBuffer) != 1 || sparks.Len() != 2 {
 		t.Fatal("offscreen batch submitted or particles lost")
 	}
+	x := r.uiBuffer[0].vertices[0]
+	sparks.Draw(NewCamera2D(50, 0), [4]float32{1, 1, 1, 1})
+	if len(r.uiBuffer) != 2 || r.uiBuffer[0].vertices[0] != x || r.uiBuffer[1].vertices[0] != x-50 {
+		t.Fatal("redraw overwrote previous batch")
+	}
 }

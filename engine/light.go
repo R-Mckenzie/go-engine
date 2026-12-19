@@ -77,17 +77,24 @@ func (s *Scene2D) Light(settings PointLight) *ManagedLight {
 }
 
 // At detaches the light and sets its base position in world pixels.
-func (l *ManagedLight) At(x, y float32) {
+func (l *ManagedLight) At(x, y float32) *ManagedLight {
 	l.target = nil
 	l.position = mgl32.Vec2{x, y}
+	return l
 }
 
-// AttachTo follows a sprite in the same scene until that sprite is removed.
-// Removing the sprite also removes its attached lights.
-func (l *ManagedLight) AttachTo(sprite *ManagedSprite) { l.target = sprite }
+// AttachTo follows a sprite or character in the same scene until that sprite is removed.
+// Removing the sprite also removes its attached lights. Pass nil to detach.
+func (l *ManagedLight) AttachTo(target SpriteTarget) *ManagedLight {
+	l.target = spriteOf(target)
+	return l
+}
 
 // Offset sets a displacement from the base or sprite centre, positive Y down.
-func (l *ManagedLight) Offset(x, y float32) { l.offset = mgl32.Vec2{x, y} }
+func (l *ManagedLight) Offset(x, y float32) *ManagedLight {
+	l.offset = mgl32.Vec2{x, y}
+	return l
+}
 
 // OffsetXY returns the current displacement in world pixels, independent of movement.
 func (l *ManagedLight) OffsetXY() (x, y float32) { return l.offset.X(), l.offset.Y() }
@@ -113,6 +120,11 @@ func (l *ManagedLight) submission(elapsed time.Duration, world *World) (Light, b
 // AtTime samples a point light for direct renderer submission at simulation
 // time elapsed. Disabled lights return false.
 func (l PointLight) AtTime(x, y float32, elapsed time.Duration) (Light, bool) {
+	for _, v := range [...]float32{x, y, l.Radius, l.Height, l.Intensity, l.Flicker, l.Colour[0], l.Colour[1], l.Colour[2]} {
+		if !finite(v) {
+			return Light{}, false
+		}
+	}
 	if l.Radius <= 0 || l.Height <= 0 || l.Intensity <= 0 {
 		return Light{}, false
 	}
@@ -124,3 +136,5 @@ func (l PointLight) AtTime(x, y float32, elapsed time.Duration) (Light, bool) {
 	}
 	return Light{position: mgl32.Vec3{x, y, l.Height}, Colour: l.Colour.Vec4(intensity), radius: l.Radius}, true
 }
+
+func finite(v float32) bool { return v >= -math.MaxFloat32 && v <= math.MaxFloat32 }

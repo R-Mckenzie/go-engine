@@ -9,7 +9,7 @@ import (
 	"time"
 
 	"github.com/R-Mckenzie/go-engine/engine"
-	"github.com/R-Mckenzie/go-engine/internal/lightinspect"
+	"github.com/R-Mckenzie/go-engine/engine/lightinspect"
 )
 
 //go:embed res
@@ -22,10 +22,16 @@ func main() {
 	watch := flag.Bool("watch-assets", false, "preview edits from the project directory")
 	flag.Parse()
 
-	game := engine.CreateGameFS(960, 640, files)
-	game.SetIntegerScaling(true)
-	if *watch {
-		game.WatchAssets()
+	game, err := engine.Open(engine.Config{
+		Width:          960,
+		Height:         640,
+		Title:          "Lantern Garden",
+		FS:             files,
+		IntegerScaling: true,
+		WatchAssets:    *watch,
+	})
+	if err != nil {
+		log.Fatal(err)
 	}
 	game.SetScene(engine.NewScene2D(func(s *engine.Scene2D) error {
 		return garden(s, *inspect)
@@ -46,11 +52,7 @@ func garden(s *engine.Scene2D, inspect bool) error {
 	}
 	hero.At(80, 76)
 
-	move := engine.MoveActions{Left: "left", Right: "right", Up: "up", Down: "down"}
-	engine.Input.Bind(move.Left, engine.KeyA, engine.KeyLeft)
-	engine.Input.Bind(move.Right, engine.KeyD, engine.KeyRight)
-	engine.Input.Bind(move.Up, engine.KeyW, engine.KeyUp)
-	engine.Input.Bind(move.Down, engine.KeyS, engine.KeyDown)
+	move := engine.DefaultMoveActions()
 	s.OnUpdate = func(dt time.Duration) { hero.Walk(move.Direction(), dt) }
 
 	lamp := lighting(s, hero)
@@ -65,7 +67,6 @@ func lighting(s *engine.Scene2D, hero *engine.Character) *engine.ManagedLight {
 	s.Environment = engine.Dusk()
 	lamp := s.Light(engine.Lantern())
 	lamp.Radius = 85
-	lamp.AttachTo(hero.Sprite)
-	lamp.Offset(8, -3)
+	lamp.AttachTo(hero).Offset(8, -3)
 	return lamp
 }

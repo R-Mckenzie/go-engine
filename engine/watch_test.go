@@ -30,7 +30,13 @@ func TestDefinitionReload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	removed, err := s.LoadCharacter("hero.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	removed.Sprite.Remove()
 	c.At(90, 100)
+	c.Body.remainder = mgl32.Vec2{.25, -.375}
 	sprite := c.Sprite
 	p, err := a.LoadPrefab("torch.json")
 	if err != nil {
@@ -59,6 +65,9 @@ func TestDefinitionReload(t *testing.T) {
 	a.reloadAssets()
 	v.Update(0)
 	x, y := c.Body.Bounds.Center()
+	if removed.opts.Speed != 100 || removed.Sprite.IsPlaying() || c.Body.remainder != (mgl32.Vec2{.25, -.375}) || !s.hasClip(c.opts.Idle) {
+		t.Fatal("reload changed removed actor, lost movement or bypassed clip cache")
+	}
 	if c.opts.Speed != 150 || x != 90 || y != 106 || c.Sprite != sprite || s.World.Len() != 1 || !sprite.IsPlaying() {
 		t.Fatal("character reload lost position, identity or playback")
 	}
@@ -125,7 +134,7 @@ func checkTextureReload(t *testing.T) {
 		}
 	}
 	a.Unload()
-	if gl.IsTexture(id) {
+	if tex.image.gpuID() != 0 || tex.image.replacePixels(encode(1, 1)) == nil || gl.IsTexture(id) {
 		t.Fatal("watched texture survived unload")
 	}
 }

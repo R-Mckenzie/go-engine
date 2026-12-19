@@ -8,11 +8,12 @@ import (
 )
 
 type pickup struct {
-	name      string
-	inventory map[string]bool
-	sprite    engine.Sprite
-	player    *player
-	handle    *engine.EntityHandle
+	normalPath string
+	name       string
+	inventory  map[string]bool
+	sprite     engine.Sprite
+	player     *player
+	handle     *engine.EntityHandle
 }
 
 func (p *pickup) trigger() engine.Trigger {
@@ -61,8 +62,8 @@ func (d *door) use() {
 }
 
 func (d *door) Update(time.Duration) {
-	if engine.Input.ActionOnce("clickDoor") {
-		point := d.room.camera.ScreenToWorld(engine.Input.MousePosition())
+	if click, ok := engine.Input.MousePressPosition(engine.MouseLeft); ok {
+		point := d.room.camera.ScreenToWorld(click)
 		if d.trigger.Bounds.Contains(point.X(), point.Y()) {
 			d.use()
 		}

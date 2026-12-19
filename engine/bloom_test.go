@@ -15,7 +15,7 @@ func TestEmissionBloomGPU(t *testing.T) {
 	g := CreateGameFS(256, 128, os.DirFS(".."))
 	defer g.shutdown()
 	d := g.window.display()
-	white := NewBlankTexture(1, 1)
+	white := newBlankTexture(1, 1)
 	white.image.Use()
 	gl.TexSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr([]byte{255, 255, 255, 255}))
 	plain := NewSprite(16, 16, 40, 64, 1, white, nil)

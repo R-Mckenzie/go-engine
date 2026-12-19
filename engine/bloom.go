@@ -19,12 +19,15 @@ type bloomPass struct {
 }
 
 func (r *renderer) SetBloom(radius, intensity float32) {
+	if !finite(radius) || !finite(intensity) {
+		radius, intensity = 0, 0
+	}
 	r.bloom.radius = min(radius, 32)
 	r.bloom.intensity = intensity
 }
 
 func bloomImage(w, h int32) Image {
-	img := NewBlankImage(float32(w), float32(h))
+	img := newBlankImage(float32(w), float32(h))
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR)
 	gl.TexParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR)
 	return img
@@ -50,10 +53,12 @@ func (b *bloomPass) prepare(scene frameBuffer, items []renderItem) bool {
 			gl.BindFramebuffer(gl.FRAMEBUFFER, b.fbo)
 			b.horizontal = bloomImage((scene.width+1)/2, (scene.height+1)/2)
 			gl.FramebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, b.horizontal.gpuID(), 0)
+			checkFramebuffer()
 			scene.use()
 		}
 		buffers := [...]uint32{gl.COLOR_ATTACHMENT0, gl.COLOR_ATTACHMENT1}
 		gl.DrawBuffers(2, &buffers[0])
+		checkFramebuffer()
 		return true
 	}
 	return false

@@ -69,7 +69,8 @@ func (l *mapLight) Draw() {
 }
 
 func makeMapLight(o MapObject) (Entity, error) {
-	l := &mapLight{PointLight: Lantern(), x: float32(o.X), y: float32(o.Y)}
+	phase := time.Duration(o.ID%1000) * 137 * time.Millisecond
+	l := &mapLight{PointLight: Lantern(), x: float32(o.X), y: float32(o.Y), elapsed: phase}
 	for _, p := range o.Properties {
 		if p.Name == "color" {
 			c, err := objectColour(p.Value)

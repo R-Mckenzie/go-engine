@@ -99,10 +99,12 @@ func (s *room) adjustSetting(row, delta int) {
 func (s *room) selectMenu(row int) {
 	switch row {
 	case menuResume:
-		s.paused = false
+		s.setPaused(false)
 	case menuSave:
 		if s.canSave() {
 			s.saveSlot()
+		} else {
+			s.notice = "Saving unavailable"
 		}
 	case menuLoad:
 		s.loadSlot()
@@ -117,7 +119,7 @@ func (s *room) updateMenu() {
 	once := engine.Input.ActionOnce
 	switch {
 	case once("cancel"):
-		s.paused = false
+		s.setPaused(false)
 	case once("save"):
 		s.selectMenu(menuSave)
 	case once("load"):
@@ -183,7 +185,12 @@ func (s *room) drawMenu() {
 	values := [menuCount]string{"Tab", "F5", "F9", fmt.Sprintf("%d%%", p.Music), fmt.Sprintf("%d%%", p.Effects), onOff(p.VSync), onOff(p.Edges), ""}
 	for row, label := range labels {
 		item := rows.Row(row, menuRowHeight, menuGap)
-		hover, click := ui.RegionIn(item)
+		var hover, click bool
+		if row == menuMusic || row == menuEffects {
+			hover = ui.Hover(item)
+		} else {
+			hover, click = ui.RegionIn(item)
+		}
 		disabled := row == menuSave && !s.canSave()
 		selected := row == s.menuRow
 		style := pauseTheme.Style(selected, hover, disabled)

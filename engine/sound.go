@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/faiface/beep"
@@ -36,20 +37,27 @@ func (v *VolumeLevel) Percent() int {
 	return v.percent
 }
 
-type Voice struct {
+type voice struct {
 	streamer beep.Streamer
-	Paused   bool
-	Volume   float64
+	paused   bool
+	volume   float64
 	level    *VolumeLevel
 }
 
-func (v Voice) Stream(samples [][2]float64) (n int, ok bool) {
-	if v.Paused {
+func clampGain(volume float64) float64 {
+	if math.IsNaN(volume) || math.IsInf(volume, 0) || volume <= 0 {
+		return 0
+	}
+	return volume
+}
+
+func (v *voice) Stream(samples [][2]float64) (n int, ok bool) {
+	if v.paused {
 		clear(samples)
 		return len(samples), true
 	}
 	n, ok = v.streamer.Stream(samples)
-	gain := math.Exp2(v.Volume)
+	gain := clampGain(v.volume)
 	if v.level != nil {
 		// The speaker holds its lock throughout Stream.
 		gain *= float64(v.level.percent) / 100
@@ -61,17 +69,18 @@ func (v Voice) Stream(samples [][2]float64) (n int, ok bool) {
 	return n, ok
 }
 
-func (v Voice) Err() error {
+func (v *voice) Err() error {
 	return v.streamer.Err()
 }
 
 // Sound holds short clips in memory or opens a music stream on demand.
 type Sound struct {
-	buffer  *beep.Buffer
-	rate    beep.SampleRate
-	loop    *beep.Ctrl
-	open    func() (beep.StreamSeekCloser, beep.Format, error)
-	decoder beep.StreamSeekCloser
+	buffer    *beep.Buffer
+	rate      beep.SampleRate
+	loopVoice *voice
+	loop      *beep.Ctrl
+	open      func() (beep.StreamSeekCloser, beep.Format, error)
+	decoder   beep.StreamSeekCloser
 }
 
 func decodeAudio(name string, r io.ReadCloser) (beep.StreamSeekCloser, beep.Format, error) {
@@ -123,6 +132,9 @@ func decodeSound(name string, data []byte) (*Sound, error) {
 	return &Sound{buffer: buffer, rate: format.SampleRate}, nil
 }
 
+// Serialize decoder setup and speaker.Play/Clear. Completion callbacks
+// run under the speaker lock and never acquire audioControl.
+var audioControl sync.Mutex
 var outputRate beep.SampleRate
 
 // Protected by the speaker lock, including completion callbacks.
@@ -162,24 +174,37 @@ func (s *Sound) start(volume float64, loop bool) error {
 		stream = beep.Resample(4, rate, outputRate, stream)
 	}
 	ctrl := &beep.Ctrl{}
-	ctrl.Streamer = beep.Seq(Voice{streamer: stream, Volume: volume, level: level}, beep.Callback(func() {
+	v := &voice{streamer: stream, volume: clampGain(volume), level: level}
+	ctrl.Streamer = beep.Seq(v, beep.Callback(func() {
 		s.detach(ctrl)
 	}))
 	speaker.Lock()
 	playing[ctrl] = s
 	if loop {
 		s.loop = ctrl
+		s.loopVoice = v
 	}
 	speaker.Unlock()
 	speaker.Play(ctrl)
 	return nil
 }
 
-func (s *Sound) Play(volume float64) error { return s.start(volume, false) }
+// Play starts one-shot playback at linear gain volume (0 is silent, 1 is full volume).
+func (s *Sound) Play(volume float64) error {
+	audioControl.Lock()
+	defer audioControl.Unlock()
 
+	return s.start(volume, false)
+}
+
+// Loop starts or resumes looping playback at linear gain volume (0 is silent, 1 is full volume).
 func (s *Sound) Loop(volume float64) error {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	speaker.Lock()
 	if s.loop != nil {
+		s.loopVoice.volume = clampGain(volume)
 		s.loop.Paused = false
 		speaker.Unlock()
 		return nil
@@ -201,11 +226,15 @@ func (s *Sound) detach(ctrl *beep.Ctrl) {
 	delete(playing, ctrl)
 	if s.loop == ctrl {
 		s.loop = nil
+		s.loopVoice = nil
 		s.closeDecoder()
 	}
 }
 
 func (s *Sound) PauseLoop() {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	speaker.Lock()
 	defer speaker.Unlock()
 	if s.loop != nil {
@@ -214,6 +243,9 @@ func (s *Sound) PauseLoop() {
 }
 
 func (s *Sound) StopLoop() {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	speaker.Lock()
 	defer speaker.Unlock()
 	if s.loop != nil {
@@ -222,6 +254,9 @@ func (s *Sound) StopLoop() {
 }
 
 func (s *Sound) release() {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	speaker.Lock()
 	defer speaker.Unlock()
 	for ctrl, owner := range playing {
@@ -235,7 +270,12 @@ func (s *Sound) release() {
 // Named sounds retain the original package-level API.
 var soundBank = make(map[string]*Sound)
 
+// Deprecated: Load sounds with [Assets.Sound] or [Scene2D.Sound] instead.
+// LoadSound panics on error and keeps decoded buffers for the life of the process.
 func LoadSound(filepath, name string) {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	if soundBank[name] != nil {
 		return
 	}
@@ -250,33 +290,49 @@ func LoadSound(filepath, name string) {
 	soundBank[name] = sound
 }
 
+func namedSound(name string) *Sound {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+	return soundBank[name]
+}
+
+// Deprecated: Use [Sound.Play] on a sound from [Assets.Sound] or [Scene2D.Sound].
 func PlaySound(name string, volume float64) {
-	if s := soundBank[name]; s != nil {
+	if s := namedSound(name); s != nil {
 		if err := s.Play(volume); err != nil {
 			log.Print(err)
 		}
 	}
 }
 
+// Deprecated: Use [Sound.Loop] on a sound from [Assets.Sound], [Assets.Music] or [Scene2D.Music].
 func LoopSound(name string, volume float64) {
-	if s := soundBank[name]; s != nil {
+	if s := namedSound(name); s != nil {
 		if err := s.Loop(volume); err != nil {
 			log.Print(err)
 		}
 	}
 }
 
+// Deprecated: Use [Sound.StopLoop] instead.
 func StopLoop(name string) {
-	if s := soundBank[name]; s != nil {
+	if s := namedSound(name); s != nil {
 		s.StopLoop()
 	}
 }
+
+// Deprecated: Use [Sound.PauseLoop] instead.
 func PauseLoop(name string) {
-	if s := soundBank[name]; s != nil {
+	if s := namedSound(name); s != nil {
 		s.PauseLoop()
 	}
 }
+
+// Deprecated: Unload sounds through [Assets.Unload] or [Sound.StopLoop] instead.
 func ClearSounds() {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+
 	speaker.Clear()
 	speaker.Lock()
 	defer speaker.Unlock()

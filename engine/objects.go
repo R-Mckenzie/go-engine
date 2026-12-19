@@ -2,6 +2,7 @@ package engine
 
 import (
 	"fmt"
+	"io/fs"
 	"math"
 
 	"github.com/lafriks/go-tiled"
@@ -18,24 +19,51 @@ type MapObject struct {
 
 func (o MapObject) Bounds() Collider { return NewCollider(o.Width, o.Height, o.X, o.Y) }
 
+// String returns the named Tiled property as a string, or "" if absent.
+func (o MapObject) String(name string) string { return o.Properties.GetString(name) }
+
+// Int returns the named Tiled property as an int, or 0 if absent.
+func (o MapObject) Int(name string) int { return o.Properties.GetInt(name) }
+
+// Float returns the named Tiled property as a float64, or 0 if absent.
+func (o MapObject) Float(name string) float64 { return o.Properties.GetFloat(name) }
+
+// Bool returns the named Tiled property as a bool, or false if absent.
+func (o MapObject) Bool(name string) bool { return o.Properties.GetBool(name) }
+
 type MapObjects []MapObject
 
 // LoadMapObjects reads gameplay metadata without creating a graphics context.
 func LoadMapObjects(path string, scale float32) (MapObjects, error) {
-	m, err := tiled.LoadFile(path)
+	return loadMapObjects(path, scale)
+}
+
+// LoadMapObjectsFS reads object coordinates from an asset filesystem.
+func LoadMapObjectsFS(files fs.FS, path string, scale float32) (MapObjects, error) {
+	return loadMapObjects(path, scale, tiled.WithFileSystem(files))
+}
+
+func loadMapObjects(path string, scale float32, opts ...tiled.LoaderOption) (MapObjects, error) {
+	if !finite(scale) || scale <= 0 {
+		return nil, fmt.Errorf("scale must be finite and positive")
+	}
+	m, err := tiled.LoadFile(path, opts...)
 	if err != nil {
 		return nil, err
 	}
-	return mapObjects(m, scale), nil
+	return mapObjects(m, scale)
 }
 
-func mapObjects(m *tiled.Map, scale float32) MapObjects {
+func mapObjects(m *tiled.Map, scale float32) (MapObjects, error) {
 	var objects MapObjects
 	pixel := func(v float64) int { return int(math.Round(v * float64(scale))) }
-	var visit func([]*tiled.ObjectGroup, []*tiled.Group, float64, float64)
-	visit = func(layers []*tiled.ObjectGroup, groups []*tiled.Group, x, y float64) {
+	var visit func([]*tiled.ObjectGroup, []*tiled.Group, float64, float64) error
+	visit = func(layers []*tiled.ObjectGroup, groups []*tiled.Group, x, y float64) error {
 		for _, l := range layers {
 			for _, o := range l.Objects {
+				if o.Rotation != 0 {
+					return fmt.Errorf("layer %q object %d: rotated objects are unsupported", l.Name, o.ID)
+				}
 				left, top := x+l.OffsetX+o.X, y+l.OffsetY+o.Y
 				if o.GID != 0 {
 					top -= o.Height
@@ -48,11 +76,16 @@ func mapObjects(m *tiled.Map, scale float32) MapObjects {
 			}
 		}
 		for _, g := range groups {
-			visit(g.ObjectGroups, g.Groups, x+g.OffsetX, y+g.OffsetY)
+			if err := visit(g.ObjectGroups, g.Groups, x+g.OffsetX, y+g.OffsetY); err != nil {
+				return err
+			}
 		}
+		return nil
 	}
-	visit(m.ObjectGroups, m.Groups, 0, 0)
-	return objects
+	if err := visit(m.ObjectGroups, m.Groups, 0, 0); err != nil {
+		return nil, err
+	}
+	return objects, nil
 }
 
 // SpawnPoint finds a unique object of class Spawn by name across all layers.
@@ -82,6 +115,13 @@ func (f ObjectFactories) Build(objects MapObjects, layer string) ([]Entity, erro
 	for _, o := range objects {
 		if o.Layer != layer || o.Class == "" || o.Class == "Spawn" {
 			continue
+		}
+		seen := make(map[string]bool)
+		for _, p := range o.Properties {
+			if seen[p.Name] {
+				return nil, fmt.Errorf("layer %q object %d: duplicate property %q", layer, o.ID, p.Name)
+			}
+			seen[p.Name] = true
 		}
 		makeEntity := f[o.Class]
 		if makeEntity == nil {

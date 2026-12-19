@@ -73,7 +73,7 @@ func TestSpawnLayer(t *testing.T) {
 	oldRenderer, oldUI := Renderer, UI
 	defer func() { Renderer, UI = oldRenderer, oldUI }()
 	r := &layerRecorder{}
-	Renderer, UI = r, &ui{}
+	Renderer, UI = r, &UIContext{}
 	s.Update(50 * time.Millisecond)
 	s.Draw()
 	if r.light.position != (mgl32.Vec3{20, 30, Lantern().Height}) || r.light.radius != 80 || r.light.Colour != Hex(0x102030).Vec4(1) {

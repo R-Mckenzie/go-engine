@@ -18,22 +18,45 @@ func TestLightInspector(t *testing.T) {
 	lamp := s.Light(engine.Lantern())
 	lamp.Offset(12, -8)
 	i := Open(s, lamp)
-	if !strings.Contains(i.snippet(), "lamp.Offset(12, -8)") {
+	if !strings.Contains(i.Snippet(), "lamp.Offset(12, -8)") {
 		t.Fatal("inspector lost the configured offset")
 	}
-	original := i.snippet()
+	if i.Hidden() {
+		t.Fatal("inspector should start visible")
+	}
+	i.SetHidden(true)
+	if !i.Hidden() {
+		t.Fatal("SetHidden(true) did not hide inspector")
+	}
+	i.SetHidden(false)
+	if i.Hidden() {
+		t.Fatal("SetHidden(false) did not show inspector")
+	}
+	original := i.Snippet()
+	rows := i.controls()
+	lamp.Offset(34, 12)
+	i.adjust(rows[0], 1)
+	if x, y := lamp.OffsetXY(); x != 34 || y != 12 {
+		t.Fatal("unrelated edit overwrote offset")
+	}
+	i.adjust(rows[7], 1)
+	s.Environment.Ambient = [3]float32{.25, .5, .125}
+	if got := i.Snippet(); !strings.Contains(got, "[3]float32{0.25, 0.5, 0.125}") || !strings.Contains(got, "lamp.Offset(36, 12)") {
+		t.Fatal(got)
+	}
+	i.Reset()
 	press := func(key int) { i.input(func(k int) bool { return k == key }) }
 	press(engine.KeyTab)
 	press(engine.KeyEqual)
 	press(engine.KeyF2)
 	press(engine.KeyMinus)
 	press(engine.KeySpace)
-	if lamp.Intensity != 1.05 || s.Environment != engine.Neutral() || !i.hidden {
+	if lamp.Intensity != 1.05 || s.Environment != engine.Neutral() || !i.Hidden() {
 		t.Fatal("hidden inspector should ignore edits but keep Space active")
 	}
 	press(engine.KeyF2)
 	press(engine.KeyR)
-	if i.snippet() != original {
+	if i.Snippet() != original {
 		t.Fatal("keyboard reset failed")
 	}
 	for _, c := range i.controls() {
@@ -45,15 +68,15 @@ func TestLightInspector(t *testing.T) {
 		if c.ticks() != c.low {
 			t.Errorf("%s exceeded lower limit", c.name)
 		}
-		i.reset()
+		i.Reset()
 	}
 	i.adjust(i.controls()[9], 1)
 	i.toggleAmbient()
 	if s.Environment.Ambient != engine.Neutral().Ambient || s.Environment.Exposure != 2.1 {
 		t.Fatal("ambient switch lost exposure")
 	}
-	i.reset()
-	if i.snippet() != original || lamp.PointLight != engine.Lantern() || s.Environment != engine.Dusk() {
+	i.Reset()
+	if i.Snippet() != original || lamp.PointLight != engine.Lantern() || s.Environment != engine.Dusk() {
 		t.Fatal("reset failed")
 	}
 }
@@ -80,7 +103,7 @@ func TestInspectorGPU(t *testing.T) {
 		lamp.AttachTo(hero.Sprite)
 		lamp.Offset(12, -8)
 		i := Open(s, lamp)
-		i.hidden = true
+		i.SetHidden(true)
 		for _, c := range i.controls() {
 			dir := 1
 			if c.name == "Red" {
@@ -88,7 +111,7 @@ func TestInspectorGPU(t *testing.T) {
 			}
 			i.adjust(c, dir)
 		}
-		snippet = i.snippet()
+		snippet = i.Snippet()
 		return nil
 	}))
 	img, err := game.RunSnapshot()
