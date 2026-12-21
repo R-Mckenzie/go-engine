@@ -63,16 +63,7 @@ func (b *KinematicBody) travel(axis int, tiles *Tilemap, solids []Solid) (int, b
 	distance := int(math.RoundToEven(float64(b.remainder[axis])))
 	b.remainder[axis] -= float32(distance)
 	blocked := func(step int) bool {
-		area := sweep(b.Bounds, step, axis == 0)
-		if tiles != nil && b.Mask&MapLayer != 0 && CollidesMapCollider(*tiles, area) {
-			return true
-		}
-		for _, other := range solids {
-			if b.Mask&other.Layer != 0 && Collides(area, other.Bounds) {
-				return true
-			}
-		}
-		return false
+		return !IsClear(sweep(b.Bounds, step, axis == 0), tiles, b.Mask, solids...)
 	}
 	if distance == 0 || !blocked(distance) {
 		return distance, false

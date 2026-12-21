@@ -117,3 +117,33 @@ func TestAssetGPU(t *testing.T) {
 		}
 	}
 }
+
+func TestSoundStop(t *testing.T) {
+	assets := NewAssets(os.DirFS("../res"))
+	defer assets.Unload()
+	shot, err := assets.Sound("fire.wav")
+	if err != nil {
+		t.Fatal(err)
+	}
+	other, err := assets.Sound("shot.mp3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	play := func(sound *Sound) *beep.Ctrl {
+		c := &beep.Ctrl{Streamer: sound.buffer.Streamer(0, sound.buffer.Len())}
+		playing[c] = sound
+		return c
+	}
+	loop, first, second, unrelated := play(shot), play(shot), play(shot), play(other)
+	shot.loop = loop
+	shot.Stop()
+	shot.Stop()
+	for _, c := range []*beep.Ctrl{loop, first, second} {
+		if playing[c] != nil || c.Streamer != nil {
+			t.Fatal("voice survived Stop")
+		}
+	}
+	if shot.loop != nil || shot.buffer == nil || playing[unrelated] != other || unrelated.Streamer == nil {
+		t.Fatal("stop changed cached sound or unrelated playback")
+	}
+}

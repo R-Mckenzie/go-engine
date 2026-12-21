@@ -18,6 +18,7 @@ type Tilemap struct {
 	width          int
 	height         int
 	tileSize       int
+	layers         []tileLayer
 	staticLayers   [][]int                // first index for layer, second for which tile
 	animatedLayers [][]int                // first index for layer, second for which tile
 	animatedTiles  map[int]*tileAnimation // Key is tile index, value is slice of frames
@@ -33,6 +34,11 @@ type Tilemap struct {
 }
 
 const chunkSize = 16
+
+type tileLayer struct {
+	name    string
+	visible bool
+}
 
 type tileChunk struct {
 	layer                      int
@@ -179,13 +185,11 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 	}
 
 	// Load the tilemap layers
+	var layers []tileLayer
 	static := [][]int{}
 	animated := [][]int{}
 	var collisionLayer []int = nil
 	for _, l := range m.Layers {
-		if !l.Visible && l.Name != "Collision" {
-			continue
-		}
 		layerTiles := make([]int, m.Width*m.Height)
 		animTiles := make([]int, m.Width*m.Height)
 
@@ -205,6 +209,7 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 		if l.Name == "Collision" {
 			collisionLayer = layerTiles
 		} else {
+			layers = append(layers, tileLayer{name: l.Name, visible: l.Visible})
 			static = append(static, layerTiles)
 			animated = append(animated, animTiles)
 		}
@@ -212,6 +217,7 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 
 	tileMap := Tilemap{
 		Objects:        objects,
+		layers:         layers,
 		width:          m.Width,
 		height:         m.Height,
 		tileSize:       tileSize,
@@ -376,6 +382,58 @@ func releaseImages(images []Image) {
 	}
 }
 
+// SetLayerVisible changes a visual tile layer for subsequent draws. Names
+// are exact and must be unique. Collision is never a visual layer. Hidden
+// layers retain their geometry and follow the map's animation clock.
+func (t *Tilemap) SetLayerVisible(name string, visible bool) error {
+	if t == nil || t.closed {
+		return fmt.Errorf("set layer %q: tilemap is closed", name)
+	}
+	var match *tileLayer
+	for i := range t.layers {
+		if t.layers[i].name == name {
+			if match != nil {
+				return fmt.Errorf("tilemap %q: ambiguous visual layer %q", t.mapPath, name)
+			}
+			match = &t.layers[i]
+		}
+	}
+	if match == nil {
+		return fmt.Errorf("tilemap %q: unknown visual layer %q", t.mapPath, name)
+	}
+	match.visible = visible
+	return nil
+}
+
+// SetCollision sets a wall at zero-based tile coordinates, independent of
+// visual layers. All collision queries see the change immediately. Maps
+// without a Collision layer start empty and allocate a grid on the first
+// solid edit. Map edges remain solid.
+func (t *Tilemap) SetCollision(x, y int, solid bool) error {
+	if t == nil || t.closed {
+		return fmt.Errorf("set collision (%d, %d): tilemap is closed", x, y)
+	}
+	if x < 0 || y < 0 || x >= t.width || y >= t.height {
+		return fmt.Errorf("tilemap %q: collision cell (%d, %d) outside %dx%d map", t.mapPath, x, y, t.width, t.height)
+	}
+	if len(t.collision) == 0 {
+		if !solid {
+			return nil
+		}
+		t.collision = make([]int, t.width*t.height)
+		for i := range t.collision {
+			t.collision[i] = -1
+		}
+	}
+	i := y*t.width + x
+	if solid {
+		t.collision[i] = 0
+	} else {
+		t.collision[i] = -1
+	}
+	return nil
+}
+
 // Close releases a tilemap's chunk buffers and any atlas images loaded by
 // [LoadTilemap]. Atlas images loaded through [Assets.LoadTilemap] remain owned
 // by that asset cache. Call Close on the game thread when the map is no longer
@@ -419,6 +477,10 @@ func (t *Tilemap) appendItems(items []renderItem, bounds viewport) []renderItem 
 			for _, a := range c.animations {
 				c.dirty = c.dirty || a.advanced
 			}
+		}
+		// Hidden chunks, like off-screen chunks, need the latest frame on return.
+		if !t.layers[c.layer].visible {
+			continue
 		}
 		lo, hi := c.cells.Min.Mul(t.tileSize), c.cells.Max.Mul(t.tileSize)
 		if !bounds.intersects(float32(lo.X)-c.padding, float32(lo.Y)-c.padding, float32(hi.X)+c.padding, float32(hi.Y)+c.padding) {

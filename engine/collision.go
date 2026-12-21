@@ -66,10 +66,16 @@ func CollidesMapCollider(t Tilemap, c Collider) bool {
 	}
 	for y := c.Y / t.tileSize; y <= (c.Y+c.height-1)/t.tileSize; y++ {
 		for x := c.X / t.tileSize; x <= (c.X+c.width-1)/t.tileSize; x++ {
-			if y*t.width+x >= len(t.collision) || t.collision[y*t.width+x] != -1 {
+			if t.blockedCell(x, y) {
 				return true
 			}
 		}
 	}
 	return false
+}
+
+// blockedCell expects an in-bounds cell and a non-empty collision layer.
+func (t *Tilemap) blockedCell(x, y int) bool {
+	i := y*t.width + x
+	return i >= len(t.collision) || t.collision[i] != -1
 }

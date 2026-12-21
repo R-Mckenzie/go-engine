@@ -227,12 +227,14 @@ func TestLayerOrderGPU(t *testing.T) {
 	}
 	g := CreateGameFS(100, 100, os.DirFS(".."))
 	defer g.Close()
-	// A tall atlas with red animation under a green floor and hidden red cover.
-	atlas := image.NewNRGBA(image.Rect(0, 0, 5, 10))
-	for y := range 10 {
+	// A tall atlas with red/blue animation under a green floor and a hidden animated cover.
+	atlas := image.NewNRGBA(image.Rect(0, 0, 5, 15))
+	for y := range 15 {
 		for x := range 5 {
 			c := color.NRGBA{255, 0, 0, 255}
-			if y >= 5 {
+			if y >= 10 {
+				c = color.NRGBA{0, 0, 255, 255}
+			} else if y >= 5 {
 				c = color.NRGBA{0, 255, 0, 255}
 			}
 			atlas.SetNRGBA(x, y, c)
@@ -243,34 +245,75 @@ func TestLayerOrderGPU(t *testing.T) {
 		t.Fatal(err)
 	}
 	const header = `<map orientation="orthogonal" width="2" height="1" tilewidth="5" tileheight="5">
- <tileset firstgid="1" name="tiles" tilewidth="5" tileheight="5" tilecount="2" columns="1">
- <image source="tiles.png" width="5" height="10"/>
- <tile id="0"><animation><frame tileid="0" duration="10"/><frame tileid="0" duration="10"/></animation></tile>
+ <tileset firstgid="1" name="tiles" tilewidth="5" tileheight="5" tilecount="3" columns="1">
+ <image source="tiles.png" width="5" height="15"/>
+ <tile id="0"><animation><frame tileid="0" duration="10"/><frame tileid="2" duration="10"/></animation></tile>
  </tileset>
  <layer name="bottom" width="2" height="1"><data encoding="csv">1,1</data></layer>`
 	const empty = `<layer width="2" height="1"><data encoding="csv">0,0</data></layer>`
 	const top = `<layer name="floor" width="2" height="1"><data encoding="csv">2,2</data></layer>
- <layer visible="0" width="2" height="1"><data encoding="csv">1,1</data></layer></map>`
+ <layer name="cover" visible="0" width="2" height="1"><data encoding="csv">1,1</data></layer></map>`
 	files := fstest.MapFS{"tiles.png": {Data: data.Bytes()}, "room.tmx": {Data: []byte(header + strings.Repeat(empty, 10) + top)}}
 	a := NewAssets(files)
 	defer a.Unload()
-	m, err := a.LoadTilemap("room.tmx", "tiles.png", "", 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer m.Close()
-	m.Update(24*time.Hour + 10*time.Millisecond)
-	camera := Camera2D{}
-	camera.SetZoom(10)
-	Renderer.BeginScene(camera, mgl32.Vec3{1, 1, 1}, 1)
-	Renderer.PushItem(&m)
 	d := g.window.display()
-	Renderer.render(d)
-	for _, x := range []int{20, 45, 50, 95} {
-		var p [4]byte
-		gl.ReadPixels(int32(x*d.width/100), int32(d.height*3/4), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(&p[0]))
-		if p[1] < 150 || p[0] != 0 {
-			t.Fatalf("expected green floor at %d, got %v", x, p)
+	baseline := len(gpuCleanup)
+	for visit := range 3 {
+		m, err := a.LoadTilemap("room.tmx", "tiles.png", "", 1)
+		if err != nil {
+			t.Fatal(err)
+		}
+		camera := Camera2D{}
+		camera.SetZoom(10)
+		draw := func(channel int) {
+			t.Helper()
+			Renderer.BeginScene(camera, mgl32.Vec3{1, 1, 1}, 1)
+			Renderer.PushItem(&m)
+			if channel < 0 && len(Renderer.(*renderer).renderBuffer) != 0 {
+				t.Fatal("off-screen layers submitted")
+			}
+			Renderer.render(d)
+			if channel < 0 {
+				return
+			}
+			for _, x := range []int{20, 45, 50, 95} {
+				var p [4]byte
+				gl.ReadPixels(int32(x*d.width/100), int32(d.height*3/4), 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(&p[0]))
+				if p[channel] < 150 || p[(channel+1)%3] != 0 || p[(channel+2)%3] != 0 {
+					t.Fatalf("visit %d: expected channel %d at %d, got %v", visit, channel, x, p)
+				}
+			}
+		}
+		cover := func(visible bool) {
+			t.Helper()
+			if err := m.SetLayerVisible("cover", visible); err != nil {
+				t.Fatal(err)
+			}
+		}
+		const red, green, blue = 0, 1, 2
+		draw(green)
+		live := len(gpuCleanup)
+		camera.SetPos(100, 0)
+		m.Update(24*time.Hour + 10*time.Millisecond)
+		draw(-1)
+		cover(true)
+		draw(-1)
+		camera.SetPos(0, 0)
+		for range 3 {
+			draw(blue)
+			cover(false)
+			draw(green)
+			cover(true)
+		}
+		m.Update(10 * time.Millisecond)
+		draw(red)
+		if len(gpuCleanup) != live {
+			t.Fatal("toggling layers changed GPU resource count")
+		}
+		m.Close()
+		a.Unload()
+		if len(gpuCleanup) != baseline {
+			t.Fatal("room exit leaked GPU resources")
 		}
 	}
 }
@@ -282,10 +325,13 @@ func TestCleanupGPU(t *testing.T) {
 	func() {
 		defer func() {
 			if recover() == nil {
-				t.Fatal("created game without required UI files")
+				t.Fatal("created game with an invalid UI skin")
 			}
 		}()
-		CreateGameFS(100, 100, fstest.MapFS{})
+		// Missing UI files use embedded defaults. A corrupt override must fail.
+		CreateGameFS(100, 100, fstest.MapFS{
+			"res/ui9slice.png": {Data: []byte("invalid PNG")},
+		})
 	}()
 	if Renderer != nil || Input != nil || UI != nil || len(gpuCleanup) != 0 {
 		t.Fatal("partial initialization leaked state")

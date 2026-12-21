@@ -119,3 +119,27 @@ func TestTriggerFollowsResolvedSlide(t *testing.T) {
 		}
 	}
 }
+
+func TestSweepMap(t *testing.T) {
+	tiles := Tilemap{width: 3, height: 3, tileSize: 10, collision: []int{-1, -1, -1, -1, 0, -1, -1, -1, -1}}
+	for _, tc := range []struct{ x, y, dx, dy, wantX, wantY int }{
+		{5, 5, 20, 20, 9, 9},
+		{25, 25, -20, -20, 21, 21},
+		{5, 5, 100, 10, 29, 7},
+		{25, 25, -10, 100, 25, 29},
+		{5, 5, -100, -100, 1, 1},
+		{5, 9, 100, 0, 29, 9},
+		{5, 15, 20, 0, 9, 15},
+	} {
+		b := actor(tc.x, tc.y)
+		end, blocked := b.Sweep(tc.dx, tc.dy, &tiles)
+		if !blocked || end != b.Bounds.SetPos(tc.wantX, tc.wantY) || !IsClear(end, &tiles, b.Mask) {
+			t.Errorf("%+v got %+v, blocked %v", tc, end, blocked)
+		}
+	}
+	b := actor(5, 5)
+	b.Mask = 0
+	if end, blocked := b.Sweep(50, 50, &tiles); blocked || end != b.Bounds.SetPos(55, 55) {
+		t.Fatal("masked map blocked sweep")
+	}
+}

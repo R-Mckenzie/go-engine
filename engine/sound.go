@@ -253,17 +253,31 @@ func (s *Sound) StopLoop() {
 	}
 }
 
+// Stop ends all current one-shots and loops for this sound. The cached
+// sound remains available for subsequent Play or Loop calls.
+func (s *Sound) Stop() {
+	audioControl.Lock()
+	defer audioControl.Unlock()
+	speaker.Lock()
+	defer speaker.Unlock()
+	s.stopVoices()
+}
+
+func (s *Sound) stopVoices() {
+	for ctrl, owner := range playing {
+		if owner == s {
+			s.detach(ctrl)
+		}
+	}
+}
+
 func (s *Sound) release() {
 	audioControl.Lock()
 	defer audioControl.Unlock()
 
 	speaker.Lock()
 	defer speaker.Unlock()
-	for ctrl, owner := range playing {
-		if owner == s {
-			s.detach(ctrl)
-		}
-	}
+	s.stopVoices()
 	*s = Sound{}
 }
 
