@@ -310,7 +310,10 @@ func (r *renderer) render(display displayRect) (calls int) {
 			n := r.drawSprites(items)
 			items = items[n:]
 		} else {
-			objectShader.loadUniforms(GetMatrix(item.transform), view, r.projection)
+			// Z is only a logical sort layer; keep geometry in the camera clip range.
+			model := item.transform
+			model.Pos[2] = 0
+			objectShader.loadUniforms(GetMatrix(model), view, r.projection)
 			gl.BindVertexArray(item.vao)
 			gl.DrawElements(gl.TRIANGLES, item.indices, gl.UNSIGNED_INT, nil)
 			items = items[1:]

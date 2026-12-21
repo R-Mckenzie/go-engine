@@ -2,13 +2,16 @@ package engine
 
 import (
 	"image"
+	"slices"
 	"testing"
 	"time"
+
+	"github.com/lafriks/go-tiled"
 )
 
 func TestLayerVisibility(t *testing.T) {
 	a := &tileAnimation{frames: []int{0, 1}, durations: []time.Duration{time.Second, time.Second}}
-	m := Tilemap{layers: []tileLayer{{"floor", true}, {"neon", false}, {"floor", false}},
+	m := Tilemap{layers: []tileLayer{{name: "floor", visible: true}, {name: "neon"}, {name: "floor"}},
 		textures: []Texture{{}}, tileSize: 10,
 		animatedTiles: map[int]*tileAnimation{0: a},
 		chunks:        []tileChunk{{layer: 1, cells: image.Rect(0, 0, 1, 1), animations: []*tileAnimation{a}, staticMesh: &mesh{}, staticCount: 6}}}
@@ -79,5 +82,41 @@ func TestSetCollision(t *testing.T) {
 	m.Close()
 	if m.SetCollision(2, 1, true) == nil {
 		t.Fatal("edited closed map")
+	}
+}
+
+func TestTileLayerDrawOrder(t *testing.T) {
+	order, err := tileLayerOrder("Overhead", tiled.Properties{&tiled.Property{Name: "layer", Type: "float", Value: "16"}})
+	if err != nil || order != 16 {
+		t.Fatalf("float property = %v, %v; want 16, nil", order, err)
+	}
+	if order, err := tileLayerOrder("Floor", nil); err != nil || order != 0 {
+		t.Fatalf("default order = %v, %v; want 0, nil", order, err)
+	}
+	for _, value := range []string{"", "high", "NaN", "Inf", "1e39"} {
+		if _, err := tileLayerOrder("Bad", tiled.Properties{&tiled.Property{Name: "layer", Type: "float", Value: value}}); err == nil {
+			t.Errorf("accepted invalid layer property %q", value)
+		}
+	}
+
+	m := Tilemap{
+		layers:   []tileLayer{{name: "Floor", visible: true}, {name: "Overhead", visible: true, layer: 16}, {name: "Glow", visible: true, layer: 4}},
+		textures: []Texture{{}},
+		tileSize: 20,
+		chunks: []tileChunk{
+			{layer: 0, staticMesh: &mesh{}, staticCount: 6},
+			{layer: 1, staticMesh: &mesh{}, staticCount: 6},
+			{layer: 2, staticMesh: &mesh{}, staticCount: 6},
+		},
+	}
+	items := m.appendItems(nil, viewport{})
+	if len(items) != 3 {
+		t.Fatalf("appended %d items, want 3", len(items))
+	}
+	slices.SortStableFunc(items, worldOrder)
+	for i, want := range []float32{0, 4, 16} {
+		if got := items[i].transform.Pos[2]; got != want {
+			t.Fatalf("sorted item %d layer = %v, want %v", i, got, want)
+		}
 	}
 }

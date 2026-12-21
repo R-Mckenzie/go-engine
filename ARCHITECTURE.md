@@ -355,8 +355,10 @@ sprites and tilemap chunks. Each chunk covers up to 16 × 16 tiles.
 Animation clocks keep running across the map. Hidden chunks refresh their
 animated geometry when they return to view.
 
-The renderer sorts by layer, then by Y. Lower layers draw first. Within
-a layer, a larger Y draws later and ties preserve submission order.
+The renderer sorts by layer, then by Y. Lower layers draw first. Tilemap
+layers default to layer zero and can set a numeric `layer` Tiled property to
+render at another depth, such as above the actors. Within a layer, a larger Y
+draws later and ties preserve submission order.
 `SortOffset` moves a sprite's sort point, for example to its feet. Only
 adjacent sprites with matching images, emission strength and effects batch
 together, preserving transparent overlaps.

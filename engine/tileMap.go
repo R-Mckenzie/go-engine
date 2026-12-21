@@ -6,6 +6,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"time"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
@@ -38,6 +39,21 @@ const chunkSize = 16
 type tileLayer struct {
 	name    string
 	visible bool
+	layer   float32 // draw order; 0 sits beneath actors, higher values draw later
+}
+
+// tileLayerOrder reads the optional numeric "layer" property from a Tiled
+// tile layer. Missing properties use layer zero.
+func tileLayerOrder(name string, props tiled.Properties) (float32, error) {
+	p := props.Get("layer")
+	if p == nil {
+		return 0, nil
+	}
+	v, err := strconv.ParseFloat(p.Value, 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) || !finite(float32(v)) {
+		return 0, fmt.Errorf("layer %q: property \"layer\" must be a finite number, got %q", name, p.Value)
+	}
+	return float32(v), nil
 }
 
 type tileChunk struct {
@@ -112,6 +128,8 @@ func LoadTilemap(tmxPath, atlasPath, normalPath string, scale float32) (Tilemap,
 // Use a finite orthogonal map with square tiles and a single rectangular atlas.
 // Pass an empty normalPath for flat lighting. Scale multiplies tile and object
 // coordinates. The Collision layer supplies walls and is excluded from drawing.
+// A visual layer's optional numeric "layer" property sets its draw layer
+// (default 0), matching sprite layers; values above the actor layer draw in front.
 // Call after graphics initialization. The returned map owns GPU geometry, which
 // [Tilemap.Close] releases. Its atlas images remain owned by a and are released
 // by [Assets.Unload]. Loading errors are returned with context.
@@ -209,7 +227,11 @@ func loadTilemap(tmxPath, atlasPath, normalPath string, scale float32, loadImage
 		if l.Name == "Collision" {
 			collisionLayer = layerTiles
 		} else {
-			layers = append(layers, tileLayer{name: l.Name, visible: l.Visible})
+			order, err := tileLayerOrder(l.Name, l.Properties)
+			if err != nil {
+				return Tilemap{}, fmt.Errorf("load tilemap %q: %w", tmxPath, err)
+			}
+			layers = append(layers, tileLayer{name: l.Name, visible: l.Visible, layer: order})
 			static = append(static, layerTiles)
 			animated = append(animated, animTiles)
 		}
@@ -319,6 +341,8 @@ func validateTilemap(m *tiled.Map, scale float32) (*tiled.Tileset, int, error) {
 		}
 		if layer.Name == "Collision" {
 			collisionLayers++
+		} else if _, err := tileLayerOrder(layer.Name, layer.Properties); err != nil {
+			return nil, 0, err
 		}
 		for i, tile := range layer.Tiles {
 			if tile != nil && !tile.IsNil() && tile.ID >= uint32(set.TileCount) {
@@ -473,6 +497,7 @@ func (t *Tilemap) appendItems(items []renderItem, bounds viewport) []renderItem 
 	}
 	for i := range t.chunks {
 		c := &t.chunks[i]
+		base.transform.Pos[2] = t.layers[c.layer].layer
 		if t.changed {
 			for _, a := range c.animations {
 				c.dirty = c.dirty || a.advanced

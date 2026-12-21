@@ -328,10 +328,17 @@ overlay. Only entities still in the world submit outlines.
 ## Sprite drawing order
 
 The Z argument to `NewSprite` sets the layer. Change it through `sprite.Pos[2]`.
-Lower layers draw first. Tilemaps use layer zero and the dungeon actors use
-layer ten. Within a layer, sprites farther down the world draw later. Equal
-positions keep their submission order. Set `sprite.SortOffset = sprite.Height / 2`
-to sort an unscaled sprite by its feet instead of its center.
+Lower layers draw first. Tilemap tile layers use layer zero unless they set a
+`layer` custom property, and the dungeon actors use layer ten. Within a layer,
+sprites farther down the world draw later. Equal positions keep their
+submission order. Set `sprite.SortOffset = sprite.Height / 2` to sort an
+unscaled sprite by its feet instead of its center.
+
+To draw a Tiled tile layer in front of actors, select the layer in Tiled's
+Layers panel, add a float custom property named `layer`, and set it above the
+actor layer (for example `16`). The tiles, including animated tiles, then sort
+as one block on that layer, while collision and layer visibility work as
+before. Layers without the property stay at layer zero in map order.
 
 Adjacent sprites with matching images, emission strength and effects draw
 together, even when they use different atlas frames. UI draws separately in submission order.
