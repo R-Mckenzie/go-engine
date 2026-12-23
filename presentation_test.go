@@ -26,6 +26,9 @@ func TestPresentationGPU(t *testing.T) {
 			break
 		}
 	}
+	// Mesa's software driver keeps the old back buffer until the next swap,
+	// leaving everything outside the previous size undrawn.
+	win.SwapBuffers()
 	game.SetScene(engine.NewScene2D(func(s *engine.Scene2D) error {
 		s.OnHUD = func() {
 			// Deliberately extend past the image to check clipping on all sides.
