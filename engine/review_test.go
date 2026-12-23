@@ -353,8 +353,8 @@ func TestCleanupGPU(t *testing.T) {
 		atlas.Use()
 		pixels := make([]byte, int(atlas.width*atlas.height)*4)
 		gl.GetTexImage(gl.TEXTURE_2D, 0, gl.RGBA, gl.UNSIGNED_BYTE, gl.Ptr(pixels))
-		for _, ch := range " Ag/0?@_p~" {
-			cell := UI.font.glyphs[size][ch-32]
+		for _, ch := range " Ag/0?@_p~éßÿ" {
+			cell := UI.font.glyphs[size][ch]
 			ink := false
 			for y := cell.y; y < cell.y+cell.height; y++ {
 				for x := cell.x; x < cell.x+cell.width; x++ {
@@ -366,6 +366,17 @@ func TestCleanupGPU(t *testing.T) {
 			if ink != (ch != ' ') {
 				t.Fatalf("incorrect ink for %q at %d", ch, size)
 			}
+		}
+		const sample = "Größe — 界 100€"
+		fresh, err := decodeFont(readTestFile(t, "../res/ProggyClean.ttf"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, want := UI.font.Measure(sample, size), fresh.Measure(sample, size); got != want {
+			t.Fatalf("size %d measures %v with an atlas, %v without", size, got, want)
+		}
+		if got := UI.font.renderItem(0, 0, size, sample).size; got != mgl32.Vec2(UI.font.Measure(sample, size)) {
+			t.Fatalf("size %d draws %v, measures %v", size, got, UI.font.Measure(sample, size))
 		}
 		UI.End()
 	}

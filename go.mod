@@ -6,7 +6,6 @@ require (
 	github.com/faiface/beep v1.1.0
 	github.com/go-gl/gl v0.0.0-20260331235117-4566fea9a276
 	github.com/go-gl/glfw/v3.3/glfw v0.0.0-20260823155953-d41da22a9587
-	github.com/go-gl/gltext v0.0.0-20170328174336-01a355945a70
 	github.com/go-gl/mathgl v1.2.0
 	github.com/golang/freetype v0.0.0-20170609003504-e2365dfdc4a0
 	github.com/lafriks/go-tiled v0.15.0

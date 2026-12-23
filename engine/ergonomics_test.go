@@ -386,7 +386,7 @@ func TestFontMeasureAndUIContextWidgets(t *testing.T) {
 		t.Fatalf("unexpected measurements: %v vs %v", s1, s2)
 	}
 	// Unsupported runes measure identically to '?'.
-	if f.Measure("é", 20) != f.Measure("?", 20) {
+	if f.Measure("界", 20) != f.Measure("?", 20) {
 		t.Fatal("unsupported rune measurement should match '?'")
 	}
 

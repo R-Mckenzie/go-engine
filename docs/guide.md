@@ -7,7 +7,7 @@ root. For a walkthrough of the loop and resource ownership, see
 - [Scene setup](#scene-setup) · [Scene timing](#scene-timing) · [Asset lifetimes](#asset-lifetimes)
 - [Input actions](#input-actions) · [Movement and camera tracking](#movement-and-camera-tracking) · [Movement and triggers](#movement-and-triggers) · [Managed animation](#managed-animation) · [Tiled gameplay objects](#tiled-gameplay-objects)
 - [Pixel art and pointer input](#pixel-art-and-pointer-input) · [Camera and debugging](#camera-and-debugging) · [Sprite drawing order](#sprite-drawing-order) · [Camera culling](#camera-culling)
-- [Lighting and live shader editing](#lighting-and-live-shader-editing) · [Lighting inspector](#lighting-inspector) · [Live asset editing](#live-asset-editing)
+- [Lighting and live shader editing](#lighting-and-live-shader-editing) · [Lighting inspector](#lighting-inspector) · [Live asset editing](#live-asset-editing) · [Text](#text)
 - [Combat effects](#combat-effects) · [Pause menu layout](#pause-menu-layout) · [Audio](#audio)
 
 ## Scene setup
@@ -448,6 +448,21 @@ Save a correction to retry. Same-size images update the existing GPU texture,
 including atlas, normal and emission maps. Restart to change dimensions,
 material discovery or referenced file paths. Rebuild to package changes
 in an embedded game.
+
+To reload a file of your own, such as dialogue, call
+`game.Assets.WatchFile("res/text/en.json", apply)`. It passes the contents to
+`apply` once, then again after each edit while watching is enabled. If `apply`
+returns an error, the engine logs it, so parse the file fully before replacing
+live data.
+
+## Text
+The UI draws ASCII, Latin, Greek, Cyrillic and common punctuation when the
+active font includes them. Other characters appear as `?`. The default font
+covers ASCII and Western European accents. For more, load a TrueType font with
+`Assets.Font` and pass it to `engine.UI.SetFont`.
+
+`engine.UI.Wrap(text, size, width)` returns lines that fit `width` pixels.
+Draw each with `Label`. It keeps existing line breaks and blank lines.
 
 Run `go run . -watch-shaders` from the repository root to edit GLSL during
 play. The engine checks built-in files under `engine/shaders/` and shader

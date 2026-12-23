@@ -2,6 +2,7 @@ package engine
 
 import (
 	"crypto/sha256"
+	"fmt"
 	"io/fs"
 	"log"
 	"os"
@@ -30,6 +31,24 @@ func (g *Game) WatchAssets() {
 			a.watch(name, nil, img.replacePixels)
 		}
 	}
+}
+
+// WatchFile reads a file and passes its contents to apply. With asset watching
+// enabled, apply runs again on the game thread after each edit. Later errors are
+// logged, so apply should leave the previous data in place when it fails.
+// Call once per file: watches last until Unload.
+func (a *Assets) WatchFile(name string, apply func([]byte) error) error {
+	data, err := fs.ReadFile(a.files, name)
+	if err != nil {
+		return err
+	}
+	if err := apply(data); err != nil {
+		return fmt.Errorf("load %q: %w", name, err)
+	}
+	if a.edits != nil {
+		a.watch(name, data, apply)
+	}
+	return nil
 }
 
 func (g *Game) pollEdits(now time.Time) {

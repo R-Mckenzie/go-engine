@@ -5,9 +5,9 @@ import (
 	"log"
 	"math"
 	"os"
+	"strings"
 
 	"github.com/go-gl/gl/v4.1-core/gl"
-	"github.com/go-gl/gltext"
 	"github.com/go-gl/mathgl/mgl32"
 	"github.com/golang/freetype"
 	"github.com/golang/freetype/truetype"
@@ -16,7 +16,7 @@ import (
 
 type Font struct {
 	ttf    truetype.Font
-	glyphs map[int][]glyph
+	glyphs map[int]map[rune]glyph
 	atlas  map[int]Image
 }
 
@@ -44,7 +44,7 @@ func decodeFont(data []byte) (*Font, error) {
 
 	return &Font{
 		ttf:    *ttf,
-		glyphs: make(map[int][]glyph),
+		glyphs: make(map[int]map[rune]glyph),
 		atlas:  make(map[int]Image),
 	}, nil
 }
@@ -53,20 +53,17 @@ func (f *Font) genNewFontSize(size int) {
 	if size <= 0 || f.atlas == nil {
 		panic("engine: font must be loaded and size positive")
 	}
-	low, high := rune(32), rune(126)
-	glyphs := make([]glyph, high-low+1)
-
-	gc := int32(len(glyphs))
-	glyphsPerRow := int32(16)
-	glyphsPerCol := (gc + glyphsPerRow - 1) / glyphsPerRow
+	runes := f.atlasRunes()
 
 	scale := fixed.I(size)
 	gb := f.ttf.Bounds(scale)
 	left, ascent := gb.Min.X.Floor(), gb.Max.Y.Ceil()
 	gw := int32(gb.Max.X.Ceil() - left)
 	gh := int32(ascent - gb.Min.Y.Floor())
-	iw := gltext.Pow2(uint32(gw * glyphsPerRow))
-	ih := gltext.Pow2(uint32(gh * glyphsPerCol))
+	// Keep the atlas roughly square so large character sets stay within GPU limits.
+	count := int32(len(runes))
+	columns := max(1, int32(math.Ceil(math.Sqrt(float64(count*gh)/float64(gw)))))
+	iw, ih := gw*columns, gh*((count+columns-1)/columns)
 
 	rect := image.Rect(0, 0, int(iw), int(ih))
 	img := image.NewRGBA(rect)
@@ -79,29 +76,14 @@ func (f *Font) genNewFontSize(size int) {
 	c.SetDst(img)
 	c.SetSrc(image.White)
 
-	var gi int
-	var gx, gy int32
-
-	for ch := low; ch <= high; ch++ {
-		index := f.ttf.Index(ch)
-		metric := f.ttf.HMetric(scale, index)
-
-		glyphs[gi].advance = max(1, metric.AdvanceWidth.Round())
-		glyphs[gi].x = int(gx)
-		glyphs[gi].y = int(gy)
-		glyphs[gi].width = int(gw)
-		glyphs[gi].height = int(gh)
-
-		pt := freetype.Pt(int(gx)-left, int(gy)+ascent)
-		c.DrawString(string(ch), pt)
-
-		if (gi+1)%16 == 0 {
-			gx = 0
-			gy += gh
-		} else {
-			gx += gw
+	glyphs := make(map[rune]glyph, len(runes))
+	for i, ch := range runes {
+		gx, gy := int32(i)%columns*gw, int32(i)/columns*gh
+		glyphs[ch] = glyph{
+			x: int(gx), y: int(gy), width: int(gw), height: int(gh),
+			advance: f.advance(scale, ch),
 		}
-		gi++
+		c.DrawString(string(ch), freetype.Pt(int(gx)-left, int(gy)+ascent))
 	}
 
 	ib := img.Bounds()
@@ -121,15 +103,61 @@ func (f *Font) genNewFontSize(size int) {
 		height:  texHeight,
 	}
 
-	for i, glyph := range glyphs {
-		glyphs[i].texture = NewTextureFromAtlas(atlas, float32(glyph.x), float32(glyph.y), float32(glyph.width), float32(glyph.height), false)
+	for ch, g := range glyphs {
+		g.texture = NewTextureFromAtlas(atlas, float32(g.x), float32(g.y), float32(g.width), float32(g.height), false)
+		glyphs[ch] = g
 	}
 
 	f.glyphs[size] = glyphs
 	f.atlas[size] = atlas
 }
 
-func (f *Font) isPrintable(char rune) bool { return char >= 32 && char <= 126 }
+// fontRanges lists the characters drawn when the font has them.
+var fontRanges = [][2]rune{
+	{0x20, 0x7e},     // ASCII
+	{0xa0, 0x17f},    // Latin-1 and Latin Extended-A
+	{0x218, 0x21b},   // Romanian
+	{0x370, 0x52f},   // Greek and Cyrillic
+	{0x1e9e, 0x1e9e}, // Capital sharp s
+	{0x2010, 0x2044}, // Dashes, quotes and ellipsis
+	{0x20ac, 0x20ac}, // Euro
+	{0x2116, 0x2116}, // Numero
+}
+
+func inFontRange(char rune) bool {
+	for _, r := range fontRanges {
+		if char >= r[0] && char <= r[1] {
+			return true
+		}
+	}
+	return false
+}
+
+// atlasRunes lists the supported characters this font has, plus the space and
+// question mark that the UI always needs.
+func (f *Font) atlasRunes() []rune {
+	var runes []rune
+	for _, r := range fontRanges {
+		for ch := r[0]; ch <= r[1]; ch++ {
+			if ch == ' ' || f.drawable(ch) == ch {
+				runes = append(runes, ch)
+			}
+		}
+	}
+	return runes
+}
+
+// drawable returns char, or '?' if the font cannot draw it.
+func (f *Font) drawable(char rune) rune {
+	if inFontRange(char) && f.ttf.Index(char) != 0 {
+		return char
+	}
+	return '?'
+}
+
+func (f *Font) advance(scale fixed.Int26_6, char rune) int {
+	return max(1, f.ttf.HMetric(scale, f.ttf.Index(char)).AdvanceWidth.Round())
+}
 
 // Measure returns the logical pixel width and height of str at size without
 // creating a GPU atlas. Unsupported runes measure as '?'.
@@ -137,32 +165,73 @@ func (f *Font) Measure(str string, size int) Vec2 {
 	if f == nil || size <= 0 || str == "" || f.atlas == nil {
 		return Vec2{}
 	}
-	if glyphs, ok := f.glyphs[size]; ok {
-		var width, height float32
-		for _, v := range str {
-			if !f.isPrintable(v) {
-				v = '?'
-			}
-			g := glyphs[v-32]
-			width += float32(g.advance)
-			if float32(g.height) > height {
-				height = float32(g.height)
-			}
-		}
-		return Vec2{width, height}
-	}
 	scale := fixed.I(size)
 	gb := f.ttf.Bounds(scale)
-	gh := float32(gb.Max.Y.Ceil() - gb.Min.Y.Floor())
-	var width float32
+	width := 0
 	for _, v := range str {
-		if !f.isPrintable(v) {
-			v = '?'
-		}
-		metric := f.ttf.HMetric(scale, f.ttf.Index(v))
-		width += float32(max(1, metric.AdvanceWidth.Round()))
+		width += f.runeWidth(v, size)
 	}
-	return Vec2{width, gh}
+	return Vec2{float32(width), float32(gb.Max.Y.Ceil() - gb.Min.Y.Floor())}
+}
+
+// runeWidth uses the atlas when it exists, which avoids font table lookups.
+func (f *Font) runeWidth(char rune, size int) int {
+	if glyphs, ok := f.glyphs[size]; ok {
+		if g, ok := glyphs[char]; ok {
+			return g.advance
+		}
+		return glyphs['?'].advance
+	}
+	return f.advance(fixed.I(size), f.drawable(char))
+}
+
+// Wrap splits str into lines no wider than width logical pixels at size.
+// It breaks at spaces, and inside a word only when the word alone is too wide.
+// Existing line breaks, blank lines, indents and spacing within a line are kept.
+// A width of zero or less only splits at existing line breaks.
+func (f *Font) Wrap(str string, size int, width float32) []string {
+	paragraphs := strings.Split(strings.ReplaceAll(str, "\r\n", "\n"), "\n")
+	if f == nil || size <= 0 || width <= 0 || f.atlas == nil {
+		return paragraphs
+	}
+	var lines []string
+	for _, p := range paragraphs {
+		lines = f.wrapLine(lines, []rune(p), size, width)
+	}
+	return lines
+}
+
+func (f *Font) wrapLine(lines []string, text []rune, size int, width float32) []string {
+	start, lastBreak, used := 0, -1, 0
+	word := false // The current line has something other than its indent.
+	for i := 0; i < len(text); {
+		w := f.runeWidth(text[i], size)
+		if text[i] == ' ' {
+			if word && text[i-1] != ' ' {
+				lastBreak = i
+			}
+			used += w
+			i++
+			continue
+		}
+		if word && float32(used+w) > width {
+			end, next := i, i
+			if lastBreak >= 0 {
+				end, next = lastBreak, lastBreak
+				for text[next] == ' ' {
+					next++
+				}
+			}
+			lines = append(lines, string(text[start:end]))
+			start, i = next, next
+			lastBreak, used, word = -1, 0, false
+			continue
+		}
+		used += w
+		word = true
+		i++
+	}
+	return append(lines, strings.TrimRight(string(text[start:]), " "))
 }
 
 // Returns the renderItem to be drawn, and the width in pixels from left edge to right edge
@@ -182,10 +251,10 @@ func (f *Font) renderItem(x, y float32, size int, str string) stringRenderItemSi
 	maxHeight := 0.0
 
 	for _, v := range str {
-		if !f.isPrintable(v) {
-			v = '?'
+		g, ok := f.glyphs[size][v]
+		if !ok {
+			g = f.glyphs[size]['?']
 		}
-		g := f.glyphs[size][v-32]
 		maxHeight = math.Max(maxHeight, float64(g.height))
 		vertices = append(vertices,
 			currentX, currentY, 0, g.texture.texCoords[0], g.texture.texCoords[2],

@@ -49,6 +49,14 @@ func (ui *UIContext) Measure(label string, fontSize int) Vec2 {
 	return ui.font.Measure(label, fontSize)
 }
 
+// Wrap splits label into lines no wider than width using the active font. See [Font.Wrap].
+func (ui *UIContext) Wrap(label string, fontSize int, width float32) []string {
+	if ui == nil {
+		return (*Font)(nil).Wrap(label, fontSize, width)
+	}
+	return ui.font.Wrap(label, fontSize, width)
+}
+
 func (ui *UIContext) Button(x, y, w, h float32, label string, colour mgl32.Vec4) bool {
 	printData := ui.font.renderItem(x, y, 32, label)
 	printData.ri.transform.Pos = printData.ri.transform.Pos.Add(mgl32.Vec3{(w / 2) - (printData.size[0] / 2), (h / 2) - (printData.size[1] / 2)})
@@ -123,7 +131,7 @@ func (ui *UIContext) TextInputColors(hint string, x, y float32, widthInChars, fo
 		stringRender.ri.colour = fg.Add(bg).Mul(.5)
 	}
 
-	cell := ui.font.glyphs[fontSize][0]
+	cell := ui.font.glyphs[fontSize][' ']
 	w, h := float32(cell.advance)*float32(max(widthInChars, 1)), float32(cell.height)
 	colour := bg
 	field := textField{x, y, w, h, buf}
@@ -154,7 +162,7 @@ func editText(value string, keys []rune, width int) string {
 		if key == '\b' {
 			_, size := utf8.DecodeLastRuneInString(value)
 			value = value[:len(value)-size]
-		} else if key >= 32 && key <= 126 && utf8.RuneCountInString(value) < width {
+		} else if inFontRange(key) && utf8.RuneCountInString(value) < width {
 			value += string(key)
 		}
 	}

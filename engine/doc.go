@@ -35,7 +35,7 @@
 // set, or a text field has keyboard focus. [Game.RunSnapshot] and
 // [Game.RunFrameProfile] also close the game when they finish.
 // Enable [Config.WatchAssets] or [Game.WatchAssets] before loading definitions
-// for live editing. Use [Scene2D.SpawnLayer] for object factories and
+// for live editing, and [Assets.WatchFile] to reload your own files. Use [Scene2D.SpawnLayer] for object factories and
 // [DebugOverlay] for collision outlines. For live lighting tuning, import
 // github.com/R-Mckenzie/go-engine/engine/lightinspect.
 //
