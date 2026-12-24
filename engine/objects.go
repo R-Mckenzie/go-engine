@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"io/fs"
 	"math"
+	"path/filepath"
+	"slices"
 
 	"github.com/lafriks/go-tiled"
 )
@@ -14,7 +16,10 @@ type MapObject struct {
 	ID                  uint32
 	Name, Class, Layer  string
 	X, Y, Width, Height int
-	Properties          tiled.Properties
+	// Image is the asset path of a tile object's own image, from a
+	// collection-of-images tileset. It is empty for other objects.
+	Image      string
+	Properties tiled.Properties
 }
 
 func (o MapObject) Bounds() Collider { return NewCollider(o.Width, o.Height, o.X, o.Y) }
@@ -65,13 +70,18 @@ func mapObjects(m *tiled.Map, scale float32) (MapObjects, error) {
 					return fmt.Errorf("layer %q object %d: rotated objects are unsupported", l.Name, o.ID)
 				}
 				left, top := x+l.OffsetX+o.X, y+l.OffsetY+o.Y
+				var image string
 				if o.GID != 0 {
 					top -= o.Height
+					var err error
+					if image, err = objectImage(m, o.GID); err != nil {
+						return fmt.Errorf("layer %q object %d: %w", l.Name, o.ID, err)
+					}
 				}
 				objects = append(objects, MapObject{
 					ID: o.ID, Name: o.Name, Class: o.Class, Layer: l.Name,
 					X: pixel(left + o.Width/2), Y: pixel(top + o.Height/2),
-					Width: pixel(o.Width), Height: pixel(o.Height), Properties: o.Properties,
+					Width: pixel(o.Width), Height: pixel(o.Height), Image: image, Properties: o.Properties,
 				})
 			}
 		}
@@ -86,6 +96,34 @@ func mapObjects(m *tiled.Map, scale float32) (MapObjects, error) {
 		return nil, err
 	}
 	return objects, nil
+}
+
+// objectImage returns the image path of a tile from a collection-of-images
+// tileset, or "" for a tile cut from an atlas.
+func objectImage(m *tiled.Map, gid uint32) (string, error) {
+	tile, err := m.TileGIDToTile(gid)
+	if err != nil {
+		return "", err
+	}
+	if !isImageCollection(tile.Tileset) {
+		return "", nil
+	}
+	if tile.HorizontalFlip || tile.VerticalFlip || tile.DiagonalFlip {
+		return "", fmt.Errorf("flipped image objects are unsupported")
+	}
+	for _, t := range tile.Tileset.Tiles {
+		if t.ID == tile.ID && t.Image != nil {
+			return filepath.ToSlash(tile.Tileset.GetFileFullPath(t.Image.Source)), nil
+		}
+	}
+	return "", fmt.Errorf("tileset %q has no image for tile %d", tile.Tileset.Name, tile.ID)
+}
+
+// isImageCollection reports whether each tile of set has its own image.
+func isImageCollection(set *tiled.Tileset) bool {
+	return set != nil && set.Image == nil && slices.ContainsFunc(set.Tiles, func(t *tiled.TilesetTile) bool {
+		return t != nil && t.Image != nil
+	})
 }
 
 // SpawnPoint finds a unique object of class Spawn by name across all layers.

@@ -4,7 +4,11 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
+	"testing/fstest"
+
+	"github.com/lafriks/go-tiled"
 )
 
 func TestMapObjects(t *testing.T) {
@@ -62,5 +66,57 @@ func TestObjectFactoryErrors(t *testing.T) {
 	factories["Door"] = func(MapObject) (Entity, error) { return nil, failure }
 	if _, err := factories.Build(objects, "Gameplay"); !errors.Is(err, failure) {
 		t.Fatalf("constructor error lost: %v", err)
+	}
+}
+
+func TestImageObjects(t *testing.T) {
+	const sprites = `<tileset name="sprites" tilewidth="64" tileheight="32" tilecount="2" columns="0">
+ <tile id="0"><image source="art/lamp.png" width="16" height="32"/></tile>
+ <tile id="3" x="0" y="0" width="64" height="32"><image source="art/cable.png" width="256" height="32"/></tile>
+</tileset>`
+	load := func(cell, gid string) (*tiled.Map, error) {
+		data := `<map orientation="orthogonal" width="1" height="1" tilewidth="16" tileheight="16">
+ <tileset firstgid="1" name="atlas" tilewidth="16" tileheight="16" tilecount="4" columns="2"><image source="atlas.png" width="32" height="32"/></tileset>
+ <tileset firstgid="5" source="sprites.tsx"/>
+ <layer id="1" name="Floor" width="1" height="1"><data encoding="csv">` + cell + `</data></layer>
+ <objectgroup name="Gameplay"><object id="1" gid="` + gid + `" x="10" y="50" width="64" height="32"/></objectgroup>
+</map>`
+		files := fstest.MapFS{"res/room.tmx": {Data: []byte(data)}, "res/sprites.tsx": {Data: []byte(sprites)}}
+		return tiled.LoadFile("res/room.tmx", tiled.WithFileSystem(files))
+	}
+
+	for gid, want := range map[string]string{"1": "", "5": "res/art/lamp.png", "8": "res/art/cable.png"} {
+		m, err := load("1", gid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if set, _, err := validateTilemap(m, 1); err != nil || set.Name != "atlas" {
+			t.Fatalf("gid %s: atlas %v: %v", gid, set, err)
+		}
+		objects, err := mapObjects(m, 0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o := objects[0]; o.Image != want || o.X != 21 || o.Y != 17 {
+			t.Errorf("gid %s: got image %q at %d,%d, want %q at 21,17", gid, o.Image, o.X, o.Y, want)
+		}
+	}
+
+	for name, gid := range map[string]string{"missing tile": "6", "flipped": "2147483653"} {
+		m, err := load("1", gid)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := mapObjects(m, 1); err == nil {
+			t.Errorf("%s: accepted", name)
+		}
+	}
+
+	m, err := load("5", "5")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateTilemap(m, 1); err == nil || !strings.Contains(err.Error(), "only be placed as objects") {
+		t.Errorf("image tile in a tile layer: got %v", err)
 	}
 }

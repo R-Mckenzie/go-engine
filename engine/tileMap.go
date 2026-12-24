@@ -126,6 +126,8 @@ func LoadTilemap(tmxPath, atlasPath, normalPath string, scale float32) (Tilemap,
 // LoadTilemap reads the map and its tilesets from the asset filesystem and shares cached atlas images.
 // An empty atlasPath uses the image relative to the TMX or TSX file.
 // Use a finite orthogonal map with square tiles and a single rectangular atlas.
+// Extra collection-of-images tilesets may supply tile objects; those are not
+// drawn, and [MapObject].Image names their image.
 // Pass an empty normalPath for flat lighting. Scale multiplies tile and object
 // coordinates. The Collision layer supplies walls and is excluded from drawing.
 // A visual layer's optional numeric "layer" property sets its draw layer
@@ -313,10 +315,24 @@ func validateTilemap(m *tiled.Map, scale float32) (*tiled.Tileset, int, error) {
 	if m.Width > maxInt/tileSize || m.Height > maxInt/tileSize {
 		return nil, 0, fmt.Errorf("scale %v overflows the map's pixel dimensions", scale)
 	}
-	if len(m.Tilesets) != 1 || m.Tilesets[0] == nil {
-		return nil, 0, fmt.Errorf("requires exactly one tileset, got %d", len(m.Tilesets))
+	var set *tiled.Tileset
+	atlases := 0
+	for _, ts := range m.Tilesets {
+		if ts == nil {
+			return nil, 0, fmt.Errorf("map contains a nil tileset")
+		}
+		// An external tileset stays unread until one of its tiles is looked up.
+		if _, err := m.TileGIDToTile(ts.FirstGID); err != nil {
+			return nil, 0, fmt.Errorf("tileset %q: %w", ts.Source, err)
+		}
+		if !isImageCollection(ts) {
+			set = ts
+			atlases++
+		}
 	}
-	set := m.Tilesets[0]
+	if atlases != 1 {
+		return nil, 0, fmt.Errorf("requires exactly one atlas tileset, got %d", atlases)
+	}
 	if set.TileWidth != m.TileWidth || set.TileHeight != m.TileHeight || set.Spacing != 0 || set.Margin != 0 {
 		return nil, 0, fmt.Errorf("tileset %q must use map tile size %dx%d with zero spacing and margin", set.Name, m.TileWidth, m.TileHeight)
 	}
@@ -345,6 +361,9 @@ func validateTilemap(m *tiled.Map, scale float32) (*tiled.Tileset, int, error) {
 			return nil, 0, err
 		}
 		for i, tile := range layer.Tiles {
+			if tile != nil && !tile.IsNil() && isImageCollection(tile.Tileset) {
+				return nil, 0, fmt.Errorf("layer %q cell %d uses tileset %q; its images can only be placed as objects", layer.Name, i, tile.Tileset.Name)
+			}
 			if tile != nil && !tile.IsNil() && tile.ID >= uint32(set.TileCount) {
 				return nil, 0, fmt.Errorf("layer %q cell %d references tile %d; tileset has %d tiles", layer.Name, i, tile.ID, set.TileCount)
 			}
