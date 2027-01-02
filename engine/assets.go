@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"io/fs"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/faiface/beep"
@@ -22,6 +23,7 @@ type Assets struct {
 	fonts       map[string]*Font
 	sounds      map[string]*Sound
 	music       map[string]*Sound
+	tracks      map[string]*Track
 }
 
 func NewAssets(files fs.FS) *Assets {
@@ -33,6 +35,7 @@ func NewAssets(files fs.FS) *Assets {
 		fonts:       make(map[string]*Font),
 		sounds:      make(map[string]*Sound),
 		music:       make(map[string]*Sound),
+		tracks:      make(map[string]*Track),
 	}
 }
 
@@ -97,7 +100,7 @@ func (a *Assets) Music(name string) (*Sound, error) {
 		return nil, fmt.Errorf("music %q is a directory", name)
 	}
 	switch strings.ToLower(path.Ext(name)) {
-	case ".wav", ".mp3":
+	case ".wav", ".mp3", ".ogg":
 	default:
 		return nil, fmt.Errorf("unsupported music format %q", name)
 	}
@@ -106,8 +109,29 @@ func (a *Assets) Music(name string) (*Sound, error) {
 	return track, nil
 }
 
+// Track caches music made of one or more stems, which must share a sample rate
+// and length. A missing file reports fs.ErrNotExist.
+func (a *Assets) Track(stems ...string) (*Track, error) {
+	key := strings.Join(stems, "\n")
+	if track := a.tracks[key]; track != nil {
+		return track, nil
+	}
+	track, err := openTrack(a.files, slices.Clone(stems))
+	if err != nil {
+		return nil, err
+	}
+	a.tracks[key] = track
+	return track, nil
+}
+
 // Len counts cached files, including each font once regardless of size.
-func (a *Assets) Len() int { return len(a.images) + len(a.fonts) + len(a.sounds) + len(a.music) }
+func (a *Assets) Len() int {
+	n := len(a.images) + len(a.fonts) + len(a.sounds) + len(a.music)
+	for _, track := range a.tracks {
+		n += track.Stems()
+	}
+	return n
+}
 
 // Unload releases all cached assets. The cache can be reused.
 func (a *Assets) Unload() {
@@ -126,7 +150,11 @@ func (a *Assets) Unload() {
 	for _, track := range a.music {
 		track.release()
 	}
+	for _, track := range a.tracks {
+		track.release()
+	}
 	a.watches = nil
+	clear(a.tracks)
 	clear(a.music)
 	clear(a.images)
 	clear(a.missingMaps)

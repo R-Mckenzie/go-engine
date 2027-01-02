@@ -92,7 +92,7 @@ you spawn entities.
 ## Asset lifetimes
 
 Use `game.Assets` for shared files and `game.SceneAssets` for room files.
-Each cache offers `Image`, `Texture`, `Font`, `Music` and `Sound` methods returning
+Each cache offers `Image`, `Texture`, `Font`, `Music`, `Track` and `Sound` methods returning
 the asset and an error. Paths are relative to the filesystem root.
 Within a cache, an image and a texture loaded from the same path share
 one GPU allocation. The two caches own independent copies.
@@ -540,9 +540,18 @@ play to hold the current music position, or M to restart from the beginning
 next time you press P.
 
 Use `s.Sound(path)` / `s.Music(path)` in a `Scene2D`, or `game.Assets.Music(path)`
-for a shared MP3 or WAV track. `Play(volume)` and `Loop(volume)` use linear
+for a shared MP3, OGG or WAV track. `Play(volume)` and `Loop(volume)` use linear
 gain (`0` is silent, `1` is full volume). `Loop(0.5)` opens a seekable file
 and decodes at half volume as it plays. `PauseLoop()` preserves the stream and
 `StopLoop()` closes it. Use `Sound(path)` for buffered effects.
 `engine.MusicVolume.Set(50)` and `engine.EffectsVolume.Set(50)` apply half
 gain to current and future playback in each group.
+
+For music in layers, `game.Assets.Track("res/base.ogg", "res/drums.ogg")` loops
+its stems in step. They must share a sample rate and length. `Play(volume, fade)`
+and `Stop(fade)` fade the whole track, so stopping one while playing another
+crossfades them. `SetStem(1, 0, time.Second)` fades out the second stem, which
+keeps its place in the loop. Prefer OGG or WAV, as MP3 encoders usually add a gap
+at the loop point.
+
+Output is always 44.1 kHz. Files at other rates are resampled.

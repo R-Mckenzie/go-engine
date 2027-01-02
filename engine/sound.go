@@ -89,6 +89,8 @@ func decodeAudio(name string, r io.ReadCloser) (beep.StreamSeekCloser, beep.Form
 		return mp3.Decode(r)
 	case ".wav":
 		return wav.Decode(r)
+	case ".ogg":
+		return decodeVorbis(r)
 	default:
 		return nil, beep.Format{}, fmt.Errorf("unsupported sound format %q", path.Ext(name))
 	}
@@ -135,7 +137,29 @@ func decodeSound(name string, data []byte) (*Sound, error) {
 // Serialize decoder setup and speaker.Play/Clear. Completion callbacks
 // run under the speaker lock and never acquire audioControl.
 var audioControl sync.Mutex
-var outputRate beep.SampleRate
+var speakerOpen bool
+
+// outputRate is fixed, so that a low-rate sound played first can't dull the rest.
+const outputRate beep.SampleRate = 44100
+
+// openSpeaker must be called with audioControl held.
+func openSpeaker() error {
+	if speakerOpen {
+		return nil
+	}
+	if err := speaker.Init(outputRate, outputRate.N(time.Second/10)); err != nil {
+		return err
+	}
+	speakerOpen = true
+	return nil
+}
+
+func atOutputRate(rate beep.SampleRate, s beep.Streamer) beep.Streamer {
+	if rate == outputRate {
+		return s
+	}
+	return beep.Resample(4, rate, outputRate, s)
+}
 
 // Protected by the speaker lock, including completion callbacks.
 var playing = make(map[*beep.Ctrl]*Sound)
@@ -159,20 +183,15 @@ func (s *Sound) start(volume float64, loop bool) error {
 	} else {
 		return fmt.Errorf("sound unloaded")
 	}
-	if outputRate == 0 {
-		if err := speaker.Init(rate, rate.N(time.Second/10)); err != nil {
-			s.closeDecoder()
-			return err
-		}
-		outputRate = rate
+	if err := openSpeaker(); err != nil {
+		s.closeDecoder()
+		return err
 	}
 	var stream beep.Streamer = samples
 	if loop {
 		stream = beep.Loop(-1, samples)
 	}
-	if rate != outputRate {
-		stream = beep.Resample(4, rate, outputRate, stream)
-	}
+	stream = atOutputRate(rate, stream)
 	ctrl := &beep.Ctrl{}
 	v := &voice{streamer: stream, volume: clampGain(volume), level: level}
 	ctrl.Streamer = beep.Seq(v, beep.Callback(func() {
@@ -352,5 +371,8 @@ func ClearSounds() {
 	defer speaker.Unlock()
 	for ctrl, owner := range playing {
 		owner.detach(ctrl)
+	}
+	for t := range playingTracks {
+		t.voice.close()
 	}
 }
